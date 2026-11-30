@@ -692,3 +692,40 @@ test('회사 로그 형식: 기종 계열 누계, 90일 기록, Check·훈련 �
     ['2026-04-25', 'Recurrent (1st half)', 'SIM', 'SBE'], ['2026-10-30', 'CAT-I/II/III Recurrent', 'SIM', '']]);
   assert.deepEqual(r.training, [{ date: '2018-06-07', course: 'T/O & L/D', note: 'SIMULATOR TRAINING' }, { date: '2018-11-01', course: 'T/O & L/D', note: 'SIMULATOR TRAINING' }]);
 });
+
+test('회사 Flight Log PDF: 글자 조각 → 줄 → 기록, Duty 코드 역할, 회사 누계', () => {
+  // 한 글자씩 놓인 PDF 글자 조각 (실제 회사 PDF와 같은 칸 위치, 가짜 값)
+  const put = (items, y, x, text) => [...text].forEach((c, i) => items.push({ str: c, x: x + i * 4.6, y, w: 4.6, h: 9 }));
+  const page = [];
+  put(page, 761, 71, '홍길동(GILDONG /HONG)'); put(page, 761, 236, '123456'); put(page, 761, 330, 'A320'); put(page, 761, 423, 'CAP'); put(page, 761, 512, 'KOR');
+  put(page, 677, 41, '1000:00'); put(page, 677, 102, '300:00'); put(page, 677, 164, '200:00'); put(page, 677, 225, '200:00'); put(page, 677, 286, '250:00'); put(page, 677, 348, '600:00');
+  for (const [x, t] of [[46, 'Date'], [92, 'A/C'], [194, 'Route'], [263, 'Duty'], [311, 'R/O'], [377, 'R/I'], [526, 'T/O'], [553, 'L/D']]) put(page, 558, x, t);
+  const row = (y, cells, stars) => { cells.forEach(([x, t]) => put(page, y, x, t)); stars.forEach(x => put(page, y, x, '*')); };
+  row(540, [[32, '2026/10/12'], [89, 'A321'], [121, '8356'], [156, '746'], [191, 'HKG-ICN'], [272, 'C'], [294, '10/11'], [321, '17:36'], [357, '10/11'], [385, '21:06'], [419, '3:30'], [445, '3:04'], [472, '3:30'], [498, '3:04']], [558]);
+  row(526, [[32, '2026/10/14'], [89, 'A321'], [121, '8534'], [156, '158'], [191, 'ICN-KMI'], [272, 'X'], [294, '10/14'], [321, '00:49'], [357, '10/14'], [385, '02:25'], [419, '1:36'], [445, '1:09'], [472, '0:00'], [498, '1:05']], [531, 558]);
+  row(512, [[32, '2016/03/12'], [89, 'A380'], [121, '7625'], [156, '17'], [191, 'ICN-LAX'], [244, 'RR'], [266, '2F'], [294, '03/12'], [321, '11:05'], [357, '03/12'], [385, '21:40'], [419, '10:35'], [445, '10:01'], [472, '2:00'], [498, '10:01']], []);
+  row(498, [[32, '2016/03/14'], [89, 'A380'], [121, '7625'], [156, '18'], [191, 'LAX-ICN'], [266, '3E'], [294, '03/14'], [321, '05:00'], [357, '03/14'], [385, '17:30'], [419, '12:30'], [445, '12:00'], [472, '6:00'], [498, '12:00']], []);
+  put(page, 222, 58, 'Based on last flight log data from AFLIS'); put(page, 222, 393, '2026/10/14');
+  const lines = CL.linesFromPdfItems([page]);
+  const r = CL.parsePdfLog(lines);
+  assert.equal(r.rows.length, 4);
+  const [a, b, c, d] = r.rows;
+  assert.deepEqual([a.logDate, a.flightNumber, a.origin, a.destination, a.duty, a.block, a.flight, a.night, a.instrument, a.takeoff, a.landing],
+    ['2026-10-12', '746', 'HKG', 'ICN', 'C', 210, 184, 210, 184, false, true]);
+  assert.equal(a.out, Date.UTC(2026, 9, 11, 17, 36));
+  assert.deepEqual([b.duty, b.takeoff, b.landing, c.irregular, c.duty, d.duty], ['X', true, true, 'RR', '2F', '3E']);
+  assert.ok(r.rows.every(x => x.ok));
+  assert.deepEqual(r.summary, { total: 60000, typeTotal: 18000, typePic: 12000, pic: 12000, night: 15000, instrument: 36000, asOf: '2026-10-14' });
+  assert.equal(r.header.empNo, '123456');
+  CL.resolveDuty(r.rows, {});
+  assert.deepEqual(r.rows.map(x => x.fn), ['PIC', 'PIC', 'SIC', 'RELIEF']); // X는 가까운 C를 따름
+  CL.resolveDuty(r.rows, { X: 'SIC' });
+  assert.equal(b.fn, 'SIC');
+  // 회사 날짜(출발지 현지 날짜) 유지
+  const e = CL.rowToEntry(a, { airline: 'KE', tz: 'Asia/Seoul' });
+  assert.deepEqual([e.logDate, e.flightNumber, e.block, e.night], ['2026-10-12', 'KE746', 210, 210]);
+  // 회사 누계 + 그 뒤 비행
+  const later = L.recalc(L.newEntry({ logDate: '2026-10-20', origin: 'RKSI', destination: 'RJBB', aircraftType: 'A321', fn: 'PIC', out: utc(2026, 10, 20, 0, 0), in: utc(2026, 10, 20, 2, 0) }));
+  const s = L.companySummary([e, later], null, 'A320', '2026-10-01', '2026-10-31', Object.assign({ typeName: 'A320' }, r.summary));
+  assert.deepEqual([s.total, s.typeTotal, s.typePic, s.pic], [60120, 18120, 12120, 12120]);
+});

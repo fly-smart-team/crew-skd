@@ -92,11 +92,18 @@
     ['RPLC', 'CRK', 15.1860, 120.5603, PHT], ['WSSS', 'SIN', 1.3644, 103.9915, 'Asia/Singapore'],
     ['WMKK', 'KUL', 2.7456, 101.7099, 'Asia/Kuala_Lumpur'], ['WBKK', 'BKI', 5.9372, 116.0510, 'Asia/Kuching'],
     ['WIII', 'CGK', -6.1256, 106.6559, 'Asia/Jakarta'], ['WADD', 'DPS', -8.7482, 115.1672, 'Asia/Makassar'],
-    ['VLVT', 'VTE', 17.9883, 102.5633, 'Asia/Vientiane'], ['ZMCK', 'ULN', 47.6469, 106.8195, 'Asia/Ulaanbaatar'],
+    ['VLVT', 'VTE', 17.9883, 102.5633, 'Asia/Vientiane'], ['ZMCK', 'UBN', 47.6469, 106.8195, 'Asia/Ulaanbaatar'], ['ZMUB', 'ULN', 47.8431, 106.7666, 'Asia/Ulaanbaatar'],
     ['PGUM', 'GUM', 13.4834, 144.7960, 'Pacific/Guam'], ['PGSN', 'SPN', 15.1190, 145.7290, 'Pacific/Saipan'],
     ['UHWW', 'VVO', 43.3990, 132.1480, 'Asia/Vladivostok'], ['UHHH', 'KHV', 48.5280, 135.1883, 'Asia/Vladivostok'],
     ['UAAA', 'ALA', 43.3521, 77.0405, 'Asia/Almaty'], ['UTTT', 'TAS', 41.2579, 69.2812, 'Asia/Tashkent'],
-    ['VIDP', 'DEL', 28.5562, 77.1000, 'Asia/Kolkata']
+    ['VIDP', 'DEL', 28.5562, 77.1000, 'Asia/Kolkata'],
+    ['RJEC', 'AKJ', 43.6708, 142.4475, JST], ['RJDC', 'UBJ', 33.9300, 131.2786, JST], ['ZBTJ', 'TSN', 39.1244, 117.3464, CST],
+    ['ZSYN', 'YNZ', 33.4258, 120.2031, CST], ['RPSP', 'TAG', 9.5664, 123.7753, PHT],
+    ['VDPP', 'PNH', 11.5466, 104.8441, 'Asia/Phnom_Penh'], ['VDSA', 'SAI', 13.3700, 104.2200, 'Asia/Phnom_Penh'],
+    ['YSSY', 'SYD', -33.9461, 151.1772, 'Australia/Sydney'], ['PHNL', 'HNL', 21.3187, -157.9225, 'Pacific/Honolulu'],
+    ['KLAX', 'LAX', 33.9425, -118.4081, 'America/Los_Angeles'], ['KSEA', 'SEA', 47.4502, -122.3088, 'America/Los_Angeles'],
+    ['KJFK', 'JFK', 40.6398, -73.7789, 'America/New_York'], ['EDDF', 'FRA', 50.0333, 8.5706, 'Europe/Berlin'],
+    ['LEBL', 'BCN', 41.2971, 2.0785, 'Europe/Madrid'], ['LTFM', 'IST', 41.2753, 28.7519, 'Europe/Istanbul']
   ].map(([icao, iata, lat, lon, tz]) => ({ icao, iata, lat, lon, tz }));
 
   /** 공항 목록. extra(직접 추가한 공항)가 기본값을 덮어씀 */
@@ -1340,7 +1347,22 @@
    * 회사 Flight Summary 칸: 총 시간 · 기종 계열 시간 · 기종 계열 기장 시간 · 기장 시간 · 야간 · 계기 · 이번 달
    * carry(이월 누계)에 typeName·typeTotal·typePic이 있으면 그 계열에 더함
    */
-  function companySummary(entries, carry, family, monthFrom, monthTo) {
+  function companySummary(entries, carry, family, monthFrom, monthTo, snap) {
+    const month0 = totalsFull(entries, null, { from: monthFrom, through: monthTo });
+    // 회사(AFLIS) 누계가 있으면 그 값 + 그 날짜 뒤의 비행 (회사는 교대·편승 등을 다르게 셈 → 회사 숫자와 그대로 맞춤)
+    if (snap && snap.total != null && snap.asOf) {
+      const fam = family || snap.typeName || 'A320';
+      const r = { family: fam, total: snap.total || 0, typeTotal: snap.typeTotal || 0, typePic: snap.typePic || 0, pic: snap.pic || 0,
+        night: snap.night || 0, instrument: snap.instrument || 0, month: month0.total, snapAsOf: snap.asOf };
+      for (const e of live(entries)) {
+        if (e.isSimulator || fnOf(e) === 'OBS' || e.logDate <= snap.asOf) continue;
+        const b = e.block || 0, pic = fnOf(e) === 'PIC';
+        r.total += b; if (pic) r.pic += b;
+        r.night += e.night || 0; r.instrument += e.instrument || 0;
+        if (typeFamily(e.aircraftType) === fam) { r.typeTotal += b; if (pic) r.typePic += b; }
+      }
+      return r;
+    }
     const t = totalsFull(entries, carry);
     const fam = family || (carry && carry.typeName) || 'A320';
     let typeTotal = carry && carry.typeName === fam ? +carry.typeTotal || 0 : 0;
@@ -1352,8 +1374,7 @@
       typeTotal += e.block || 0;
       if (fnOf(e) === 'PIC') typePic += e.block || 0;
     }
-    const month = totalsFull(entries, null, { from: monthFrom, through: monthTo });
-    return { family: fam, total: t.total, typeTotal, typePic, pic: t.pic, night: t.night, instrument: t.instrument, month: month.total };
+    return { family: fam, total: t.total, typeTotal, typePic, pic: t.pic, night: t.night, instrument: t.instrument, month: month0.total };
   }
 
   /** 회사 "Record — Recent 90 days" 표: 이륙·착륙 각각 Flight / SIM Day / SIM Night / TTL */

@@ -214,6 +214,12 @@
     fixRouteChain(rows, opts.airports);
     rows.forEach(r => { r.ok = !r.issues.some(x => /읽지 못|불확실|확인하세요|≠/.test(x)); });
 
+    const extra = parseExtras(L2);
+    return Object.assign(extra, { rows, edgeWarning: !!cutOff });
+  }
+
+  /** Flight Summary · 90일 기록 · Check · 훈련 · AFLIS 기준일 (사진·PDF 공통) */
+  function parseExtras(L2) {
     // Flight Summary: Total FLT · A320 flight · A320 CAP · CAP flight · Night · Instrument (· FLT in this month)
     const summary = {};
     const all = L2.map(l => l.text).join('\n');
@@ -222,6 +228,7 @@
     if (sumLine) {
       const nums = sumLine.match(/\d{1,5}\s*[:.]\s*\d\d/g).map(x => L.parseHMM(x.replace(/\s+/g, '').replace('.', ':')));
       [summary.total, summary.typeTotal, summary.typePic, summary.pic, summary.night, summary.instrument, summary.month] = nums;
+      if (summary.month === undefined) delete summary.month;
     }
     // 최근 1년 Check 현황 (Date · Course · SIM/RTE · Note) 과 T/O & L/D 훈련 (Date · Course · Note)
     const checks = [], training = [];
@@ -245,19 +252,114 @@
     }
     const based = /AFLIS\D{0,120}(20\d\d)\W(\d\d)\W(\d\d)/i.exec(all);
     if (based) summary.asOf = `${based[1]}-${based[2]}-${based[3]}`;
-    return { rows, summary, checks, training, edgeWarning: !!cutOff };
+    return { summary, checks, training };
+  }
+
+  /* ---------- PDF (글자가 들어 있는 회사 Flight Log) ---------- */
+
+  const PDF_ROW = /^(20\d\d)\/(\d\d)\/(\d\d)\s+(\S+)\s+(?:(\d{3,5}[A-Z]?)\s+)?([A-Z0-9]{1,6})\s+([A-Z0-9]{3})-([A-Z0-9]{3})\s+(.*?)\s*(\d\d)\/(\d\d)\s+(\d\d):(\d\d)\s+(\d\d)\/(\d\d)\s+(\d\d):(\d\d)\s+(\d+:\d+)\s+(\d+:\d+)\s+(\d+:\d+)\s+(\d+:\d+)\s*(.*)$/;
+  const hm0 = t => { const m = /^(\d+):(\d+)$/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : 0; };
+
+  /**
+   * PDF 글자 줄 → { rows, summary, checks, training }. 글자가 정확하므로 오독 고치기 없이 그대로 씀.
+   * lines: [{ text, words: [{ text, x0, x1 }] }] (x는 PDF 좌표)
+   */
+  function parsePdfLog(lines, opts) {
+    opts = opts || {};
+    const db = opts.airports || L.airportDB();
+    const cx = w => (w.x0 + w.x1) / 2;
+    let toX = null, ldX = null;
+    for (const l of lines) {
+      if (!/Route/i.test(l.text) || !/R\/O/.test(l.text)) continue;
+      for (const w of l.words || []) { if (/^T\/O$/i.test(w.text)) toX = cx(w); if (/^L\/D$/i.test(w.text)) ldX = cx(w); }
+      if (toX != null && ldX != null) break;
+    }
+    const rowLines = lines.filter(l => PDF_ROW.test(l.text));
+    let split = toX != null && ldX != null ? (toX + ldX) / 2 : null;
+    if (split == null) { // 머리글이 없으면 별표 위치를 둘로 나눔
+      const xs = rowLines.flatMap(l => (l.words || []).filter(w => w.text === '*').map(cx)).sort((a, b) => a - b);
+      let gap = 0;
+      for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] > gap) { gap = xs[i] - xs[i - 1]; split = (xs[i] + xs[i - 1]) / 2; }
+    }
+    const rows = rowLines.map(l => {
+      const m = PDF_ROW.exec(l.text);
+      const [, Y, Mo, Dd, ac, hl, flt, o, d, mid, rm, rd, rh, rmi, im, id, ih, imi, dt, ts, nt, it] = m;
+      const year = +Y, mk = (mon, day, h, mi) => {
+        let y = year;
+        if (+mon === 12 && +Mo === 1) y--; else if (+mon === 1 && +Mo === 12) y++;
+        return Date.UTC(y, mon - 1, +day, +h, +mi);
+      };
+      const out = mk(rm, rd, rh, rmi), inn = mk(im, id, ih, imi);
+      const block = Math.round((inn - out) / MIN), duty = hm0(dt);
+      const midToks = mid.split(/\s+/).filter(Boolean);
+      const dutyCode = (midToks.pop() || '').replace(/\*/g, '').toUpperCase();
+      const stars = (l.words || []).filter(w => w.text === '*').map(cx);
+      const issues = [];
+      if (block !== duty) issues.push(`Duty time ${L.hmm(duty)} ≠ R/I−R/O ${L.hmm(block)}`);
+      const unknown = [o, d].filter(c => !db.get(c));
+      if (unknown.length) issues.push(`공항 목록에 없음: ${unknown.join(', ')} (야간 이착륙 계산 안 됨)`);
+      return {
+        logDate: `${Y}-${Mo}-${Dd}`, aircraftType: ac.toUpperCase(), registration: hl ? 'HL' + hl : '', flightNumber: flt,
+        origin: o, destination: d, irregular: midToks.join(' '), duty: dutyCode,
+        out, in: inn, block: duty || block, flight: hm0(ts), night: hm0(nt), instrument: hm0(it),
+        takeoff: split != null && stars.some(x => x < split), landing: split != null && stars.some(x => x >= split),
+        issues, ok: block === duty, exact: true, text: l.text
+      };
+    });
+    const extra = parseExtras(lines.filter(l => !PDF_ROW.test(l.text)));
+    // PDF의 Recent 90 days 줄 (T/O: Flight·SIM Day·SIM Night·TTL, L/D: 같은 순서)
+    const rec = lines.map(l => l.text).find(t => /Recent\s*90\s*days/i.test(t));
+    if (rec) {
+      const n = (rec.match(/\d+/g) || []).slice(1).map(Number); // 앞의 90 빼기
+      if (n.length >= 8) extra.summary.recent = { to: { flight: n[0], simDay: n[1], simNight: n[2], ttl: n[3] }, ld: { flight: n[4], simDay: n[5], simNight: n[6], ttl: n[7] } };
+    }
+    const nm = lines.map(l => l.text).find(t => /\(\s*[A-Z]+\s*\/\s*[A-Z]+\s*\)/.test(t) && /\d{5,}/.test(t));
+    if (nm) {
+      const mm = /^(.*?\))\s+(\d{5,})\s+(\S+)\s+(\S+)\s+(\S+)/.exec(nm.trim());
+      if (mm) extra.header = { name: mm[1].replace(/\s+/g, ' '), empNo: mm[2], ac: mm[3], duty: mm[4], nationality: mm[5] };
+    }
+    return Object.assign(extra, { rows, edgeWarning: false, pdf: true });
+  }
+
+  /** Duty 칸 코드 → 역할. C=기장, F=부기장, I=교관, T=훈련, O=Observer, D·E=교대. 모르는 코드는 null(앞뒤 비행 따라감) */
+  function dutyFn(code) {
+    const c = String(code || '').toUpperCase().replace(/[^A-Z]/g, '');
+    const k = c.slice(-1);
+    return { C: 'PIC', I: 'PIC', F: 'SIC', T: 'DUAL', O: 'OBS', D: 'RELIEF', E: 'RELIEF' }[k] || null;
+  }
+
+  /**
+   * 줄마다 역할 정하기. map: { 코드: 'PIC'|'SIC'|… | 'auto' }.
+   * 'auto'(또는 모르는 코드)는 날짜가 가장 가까운 C·F 비행의 역할을 따름
+   */
+  function resolveDuty(rows, map) {
+    map = map || {};
+    const own = rows.map(r => { const v = map[r.duty]; return v && v !== 'auto' ? v : dutyFn(r.duty); });
+    const known = [];
+    rows.forEach((r, i) => { if (own[i] === 'PIC' || own[i] === 'SIC') known.push({ d: r.logDate, fn: own[i] }); });
+    known.sort((a, b) => a.d.localeCompare(b.d));
+    const near = d => {
+      let lo = 0, hi = known.length - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (known[mid].d < d) lo = mid + 1; else hi = mid; }
+      const a = known[lo], b = known[lo - 1];
+      if (!a) return b ? b.fn : 'PIC';
+      if (!b) return a.fn;
+      return Math.abs(Date.parse(a.d) - Date.parse(d)) <= Math.abs(Date.parse(d) - Date.parse(b.d)) ? a.fn : b.fn;
+    };
+    rows.forEach((r, i) => { r.fn = own[i] || near(r.logDate); });
+    return rows;
   }
 
   /** 해석한 줄 → 로그북 기록 */
   function rowToEntry(r, opts) {
     const db = (opts && opts.airports) || L.airportDB();
     const o = db.get(r.origin), d = db.get(r.destination);
-    const fn = { C: 'PIC', F: 'SIC', I: 'PIC', O: 'OBS', T: 'DUAL' }[r.duty] || 'PIC';
+    const fn = r.fn || dutyFn(r.duty) || 'PIC';
     const e = L.newEntry({
       logDate: r.logDate, aircraftType: r.aircraftType, registration: r.registration,
       flightNumber: /^\d/.test(r.flightNumber) ? ((opts && opts.airline) || '') + r.flightNumber : r.flightNumber,
       origin: o ? o.icao : r.origin, destination: d ? d.icao : r.destination, irregular: r.irregular,
-      fn, instructing: r.duty === 'I', duty: r.duty, out: r.out, in: r.in,
+      fn, instructing: /I$/.test(r.duty || ''), duty: r.duty, out: r.out, in: r.in,
       block: r.block || 0, flight: r.flight || 0, night: r.night || 0, instrument: r.instrument || 0,
       nightManual: true, instrumentManual: true, takeoffs: r.takeoff ? 1 : 0, landings: r.landing ? 1 : 0,
       approaches: 0, approachType: '', source: 'companylog'
@@ -265,6 +367,7 @@
     // 야간 이착륙 구분은 회사 로그에 없으므로 태양 위치로 계산
     L.recalc(e, Object.assign({}, opts, { takeoff: r.takeoff, landing: r.landing }));
     e.block = r.block || e.block; e.flight = r.flight || 0; e.night = r.night || 0; e.instrument = r.instrument || 0;
+    e.logDate = r.logDate; // 회사 로그 날짜(출발지 현지 날짜)를 그대로
     return e;
   }
 
@@ -275,11 +378,12 @@
     if (!summary || summary.total == null || !rows.length) return null;
     const first = rows.map(r => r.logDate).sort()[0];
     const sum = k => rows.reduce((a, r) => a + (r[k] || 0), 0);
-    const picRows = rows.filter(r => r.duty === 'C' || r.duty === 'I').reduce((a, r) => a + (r.block || 0), 0);
+    const isPic = r => (r.fn || dutyFn(r.duty)) === 'PIC';
+    const picRows = rows.filter(isPic).reduce((a, r) => a + (r.block || 0), 0);
     const prev = new Date(Date.UTC(+first.slice(0, 4), +first.slice(5, 7) - 1, +first.slice(8, 10)) - DAY).toISOString().slice(0, 10);
     const total = summary.total - sum('block');
     const famRows = rows.filter(r => L.typeFamily(r.aircraftType) === 'A320');
-    const famPic = famRows.filter(r => r.duty === 'C' || r.duty === 'I').reduce((a, r) => a + (r.block || 0), 0);
+    const famPic = famRows.filter(isPic).reduce((a, r) => a + (r.block || 0), 0);
     return {
       total, multiPilot: total, pic: summary.pic != null ? summary.pic - picRows : 0,
       typeName: 'A320',
@@ -291,5 +395,40 @@
     };
   }
 
-  return { clockCands, splitDurations, parseRow, parseCompanyLog, rowToEntry, carryFromSummary };
+  /**
+   * pdf.js 글자 조각 → 줄. pages: [[{ str, x, y, w, h }]] (x·y는 PDF 좌표, y는 아래에서 위로)
+   * 같은 높이의 조각을 한 줄로, 가까운 조각을 한 낱말로 묶음
+   */
+  function linesFromPdfItems(pages) {
+    const out = [];
+    for (const items of pages) {
+      const rows = [];
+      for (const it of items) {
+        if (!it.str || !it.str.trim()) continue;
+        let r = rows.find(z => Math.abs(z.y - it.y) <= Math.max(1.5, (it.h || 8) * 0.3));
+        if (!r) { r = { y: it.y, parts: [] }; rows.push(r); }
+        // 조각 안에 빈칸이 있으면 글자 폭 비율로 나눔
+        const chars = [...it.str], cw = (it.w || 0) / Math.max(1, chars.length);
+        let cur = null;
+        chars.forEach((c, i) => {
+          if (/\s/.test(c)) { cur = null; return; }
+          const x = it.x + i * cw;
+          if (cur) { cur.text += c; cur.x1 = x + cw; } else { cur = { text: c, x0: x, x1: x + cw, h: it.h || 8 }; r.parts.push(cur); }
+        });
+      }
+      rows.sort((a, b) => b.y - a.y);
+      for (const r of rows) {
+        const ps = r.parts.sort((a, b) => a.x0 - b.x0), words = [];
+        for (const p of ps) {
+          const w = words[words.length - 1];
+          if (w && p.x0 - w.x1 < Math.max(1.5, p.h * 0.2)) { w.text += p.text; w.x1 = Math.max(w.x1, p.x1); }
+          else words.push({ text: p.text, x0: p.x0, x1: p.x1 });
+        }
+        out.push({ text: words.map(w => w.text).join(' '), words });
+      }
+    }
+    return out;
+  }
+
+  return { clockCands, splitDurations, parseRow, parseCompanyLog, parsePdfLog, linesFromPdfItems, dutyFn, resolveDuty, rowToEntry, carryFromSummary };
 });

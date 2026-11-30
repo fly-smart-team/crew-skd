@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.11.27-9'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.11.30-1'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -397,13 +397,15 @@
     const career = L.careerAt(st.careers, end);
     const famOf = career && career.aircraftType ? L.typeFamily(career.aircraftType) : (c.typeName || L.typeFamily(st.defaultType || 'A321'));
     const upto = S.entries.filter(e => !e.deleted && (!through || e.logDate <= through));
-    const sum = L.companySummary(upto, c, famOf, end.slice(0, 7) + '-01', end.slice(0, 7) + '-31');
+    const snap = st.companySnap && (!through || st.companySnap.asOf <= through) ? st.companySnap : null;
+    const sum = L.companySummary(upto, c, famOf, end.slice(0, 7) + '-01', end.slice(0, 7) + '-31', snap);
+    const hd = (st.companySnap && st.companySnap.header) || {};
     const asOf = through ? Date.UTC(+end.slice(0, 4), +end.slice(5, 7) - 1, +end.slice(8, 10), 23, 59) : Date.now();
     const rec = L.companyRecency(upto, asOf, 90);
     const lastFlight = live().filter(e => !e.planned && !e.isSimulator && e.logDate <= end).map(e => e.logDate).sort().pop() || '';
     const yearAgo = `${+end.slice(0, 4) - 1}${end.slice(4)}`;
     return {
-      name: pf.nameEn || pf.name || '', empNo: pf.empNo || '', nationality: pf.nationality || '',
+      name: hd.name || pf.nameEn || pf.name || '', empNo: pf.empNo || hd.empNo || '', nationality: pf.nationality || hd.nationality || '',
       ac: famOf, duty: career ? ({ PIC: 'CAP', SIC: 'F/O', PICUS: 'F/O', RELIEF: 'CRZ', DUAL: 'TRN', OBS: 'OBS' }[career.fn] || career.fn) : (st.defaultDuty === 'F' ? 'F/O' : 'CAP'),
       sum, rec, lastFlight, end,
       checks: sortByDate(st.checks).filter(x => x.date > yearAgo && x.date <= end),
@@ -434,7 +436,8 @@
             <tr><th>T/O</th><td>${r.to.flight}</td><td>${r.to.simDay}</td><td>${r.to.simNight}</td><td><b>${r.to.ttl}</b></td></tr>
             <tr><th>L/D</th><td>${r.ld.flight}</td><td>${r.ld.simDay}</td><td>${r.ld.simNight}</td><td><b>${r.ld.ttl}</b></td></tr>
           </tbody></table>
-          <p class="co-note">Based on last flight log data: <b>${esc(coDate(d.lastFlight)) || '—'}</b></p></div>
+          <p class="co-note">Based on last flight log data: <b>${esc(coDate(d.lastFlight)) || '—'}</b></p>
+          ${!forPrint && d.sum.snapAsOf ? `<p class="co-note no-print">Flight Summary = 회사 누계(AFLIS ${esc(coDate(d.sum.snapAsOf))}) + 그 뒤 비행</p>` : ''}</div>
       </div>
       <div class="co-grid">
         <div><h3 class="co-h">Recent Checks within one year</h3>
@@ -1433,12 +1436,22 @@
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
-    busy(true, '사진 준비 중…');
+    const isPdf = /pdf$/i.test(file.type) || /\.pdf$/i.test(file.name || '');
+    busy(true, isPdf ? 'PDF 여는 중…' : '사진 준비 중…');
     try {
-      const { lines } = await OCR.scanPaper(file, { onStep: t => busy(true, t) });
-      const r = CL.parseCompanyLog(lines, { airports });
-      busy(false);
-      if (!r.rows.length) return toast('회사 Flight Log 표를 찾지 못했습니다. 표 전체가 반듯하게 나오도록 다시 찍어 주세요.', 7000);
+      let r;
+      if (isPdf) {
+        const lines = await readPdfLines(file);
+        r = CL.parsePdfLog(lines, { airports });
+        busy(false);
+        if (!r.rows.length) return toast(lines.length < 5 ? '글자가 들어 있지 않은(스캔한) PDF입니다. 화면을 사진으로 찍어 가져오세요.' : '이 PDF에서 회사 Flight Log 표를 찾지 못했습니다.', 7000);
+      } else {
+        const { lines } = await OCR.scanPaper(file, { onStep: t => busy(true, t) });
+        r = CL.parseCompanyLog(lines, { airports });
+        busy(false);
+        if (!r.rows.length) return toast('회사 Flight Log 표를 찾지 못했습니다. 표 전체가 반듯하게 나오도록 다시 찍어 주세요.', 7000);
+      }
+      CL.resolveDuty(r.rows, S.settings.dutyMap);
       CLS = Object.assign(r, { carry: CL.carryFromSummary(r.summary, r.rows) });
       openCompanyReview();
     } catch (err) {
@@ -1447,21 +1460,45 @@
     }
   });
 
+  /** PDF 글자 → 줄 (pdf.js는 처음 쓸 때만 불러옴) */
+  async function readPdfLines(file) {
+    if (!window.pdfjsLib) await loadScript('vendor/pdfjs/pdf.min.js');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const pages = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      busy(true, `PDF 읽는 중… ${p} / ${doc.numPages}쪽`);
+      const tc = await (await doc.getPage(p)).getTextContent();
+      pages.push(tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || Math.abs(it.transform[3]) })));
+    }
+    doc.destroy();
+    return CL.linesFromPdfItems(pages);
+  }
+
   const hm = v => (v == null ? '' : L.hmm(v));
+  const FN_SHORT = [['auto', '자동 (앞뒤 비행 따라)'], ['PIC', '기장 PIC'], ['SIC', '부기장 SIC'], ['RELIEF', '순항 교대 CRZ'], ['PICUS', 'PICUS'], ['DUAL', '훈련 Dual'], ['OBS', 'Observer']];
   const md = ms => (ms == null ? '' : `${pad2(new Date(ms).getUTCMonth() + 1)}/${pad2(new Date(ms).getUTCDate())} ${L.zulu(ms).slice(0, 2)}:${L.zulu(ms).slice(2)}`);
 
   function openCompanyReview() {
     const { rows, summary, carry } = CLS;
     const nWarn = rows.filter(r => !r.ok).length;
-    const pool = S.entries.filter(e => !e.deleted && !e.isSimulator);
+    const byDate = new Map();
+    for (const e of S.entries) if (!e.deleted && !e.isSimulator) { if (!byDate.has(e.logDate)) byDate.set(e.logDate, []); byDate.get(e.logDate).push(e); }
     const icao = c => { const a = airports.get(c); return a ? a.icao : c; };
     const digits = f => String(f || '').replace(/\D/g, '').replace(/^0+/, '');
+    const used = new Set();
     rows.forEach(r => {
-      // 같은 날짜 + 같은 편명(숫자) 또는 같은 날짜 + 같은 구간
-      const same = pool.filter(e => e.logDate === r.logDate && (digits(e.flightNumber) && digits(e.flightNumber) === digits(r.flightNumber)
-        || e.origin === icao(r.origin) && e.destination === icao(r.destination)));
-      const ex = same.find(e => !e.planned) || null;
-      r.dup = ex; r.plan = ex ? null : same.find(e => e.planned) || null;
+      // 같은 날짜(앞뒤 하루까지)에서 편명+구간 → 편명 → 구간 순으로 짝짓기. 기존 기록 하나는 한 줄과만
+      const near = [0, -1, 1].flatMap(k => byDate.get(new Date(Date.parse(r.logDate) + k * 86400000).toISOString().slice(0, 10)) || []).filter(e => !used.has(e.id));
+      const fl = e => digits(e.flightNumber) && digits(e.flightNumber) === digits(r.flightNumber);
+      const rt = e => e.origin === icao(r.origin) && e.destination === icao(r.destination);
+      const sameDay = e => e.logDate === r.logDate;
+      const timeOk = e => r.out == null || e.out == null || Math.abs(e.out - r.out) < 6 * 3600000;
+      const pick = list => list.find(e => fl(e) && rt(e) && timeOk(e)) || list.find(e => fl(e) && sameDay(e)) || list.find(e => rt(e) && sameDay(e) && timeOk(e));
+      const ex = pick(near.filter(e => !e.planned)) || null;
+      if (ex) used.add(ex.id);
+      r.dup = ex; r.plan = ex ? null : pick(near.filter(e => e.planned)) || null;
+      if (r.plan) used.add(r.plan.id);
       r.same = ex ? Math.abs((ex.block || 0) - (r.block || 0)) <= 1 && Math.abs((ex.flight || 0) - (r.flight || 0)) <= 1
         && Math.abs((ex.night || 0) - (r.night || 0)) <= 1 && Math.abs((ex.instrument || 0) - (r.instrument || 0)) <= 1
         && (ex.takeoffs > 0) === !!r.takeoff && (ex.landings > 0) === !!r.landing && (ex.registration || '') === normReg(r.registration) : false;
@@ -1486,25 +1523,56 @@
     const extra = (CLS.checks || []).length || (CLS.training || []).length;
     const cell = (i, f, v, w) => `<input type="text" data-cl="${i}" data-k="${f}" value="${esc(v)}" style="width:${w}" autocomplete="off" autocapitalize="characters">`;
     const hasCarry = carry && carry.total > 0;
+    // 줄이 많으면(PDF 전체 경력) 확인이 필요한 줄만 표로 보여 주고 나머지는 기본 처리
+    const compact = rows.length > 60;
+    const shown = rows.map((r, i) => i).filter(i => !compact || !rows[i].ok || (rows[i].dup && !rows[i].same) || rows[i].plan).slice(0, 300);
+    const nSame = rows.filter(r => r.dup && r.same).length, nNew = rows.filter(r => !r.dup).length;
+    const sumBlock = rows.reduce((a, r) => a + (r.block || 0), 0);
+    const first = rows.map(r => r.logDate).sort()[0], last = rows.map(r => r.logDate).sort().pop();
+    // Duty 코드 → 역할
+    const codes = new Map();
+    rows.forEach(r => { const c = codes.get(r.duty) || { n: 0, from: r.logDate, to: r.logDate }; c.n++; if (r.logDate < c.from) c.from = r.logDate; if (r.logDate > c.to) c.to = r.logDate; codes.set(r.duty, c); });
+    const showCodes = [...codes.keys()].some(c => !/^[CF]$/.test(c));
+    const dm = S.settings.dutyMap || {};
+    const snap = summary && summary.total != null && summary.asOf;
+    const zeroCarry = CLS.pdf && carry && carry.total <= 0;
+    if (zeroCarry) CLS.carry = { asOf: carry.asOf };
+    const hdr = CLS.header, pf = S.settings.profile || {};
+    const fillProfile = hdr && (!pf.name || !pf.empNo || !pf.nationality);
     $('clBody').innerHTML = `
       <div class="sec"><h3>읽은 결과</h3>
-        <p style="margin:0">표에서 <b>${rows.length}줄</b>을 읽었습니다.${nWarn ? ` <b style="color:var(--warn)">${nWarn}줄은 확인이 필요합니다</b>(노란 줄).` : ' 모두 검산(Duty time = R/I − R/O)을 통과했습니다.'}
+        <p style="margin:0">${CLS.pdf ? `PDF에서 <b>${esc(coDate(first))} ~ ${esc(coDate(last))}</b> 비행 <b>${rows.length}줄</b>(블록 합계 ${hm(sumBlock)})을 읽었습니다. 새 기록 ${nNew}줄${nSame ? ` · 이미 같은 기록 ${nSame}줄(건너뜀)` : ''}.` : `표에서 <b>${rows.length}줄</b>을 읽었습니다.`}${nWarn ? ` <b style="color:var(--warn)">${nWarn}줄은 확인이 필요합니다</b>(노란 줄).` : ' 모두 검산(Duty time = R/I − R/O)을 통과했습니다.'}
           ${nDup ? ` 같은 날짜에 이미 있는 비행 <b>${nDup}줄</b>: ${nDiff ? `값이 다른 ${nDiff}줄은 <b>고치기</b>, ` : ''}같은 줄은 <b>건너뛰기</b>로 골라 두었습니다. 맨 앞 칸에서 고치기 · 건너뛰기 · 따로 추가를 바꿀 수 있습니다.` : ''}</p>
         ${CLS.edgeWarning ? '<p class="why">L/D 칸이 사진 가장자리에 걸려 있어 별표(*)를 놓쳤을 수 있습니다. T/O·L/D 체크를 확인해 주세요. 다음에는 표 전체가 들어오게 찍어 주세요.</p>' : ''}
-        <p class="help" style="margin-bottom:6px">칸을 눌러 고칠 수 있습니다. 시각은 UTC(R/O·R/I = 회사 로그 그대로), 시간은 시:분.</p>
+        <p class="help" style="margin-bottom:6px">${compact ? (shown.length ? `아래 표에는 확인이 필요하거나 이미 있는 기록과 다른 줄 ${shown.length}줄만 나옵니다. 나머지는 그대로 넣습니다.` : '모든 줄을 그대로 넣습니다.') : '칸을 눌러 고칠 수 있습니다.'} 시각은 UTC(R/O·R/I = 회사 로그 그대로), 시간은 시:분.</p>
         <div class="field" style="max-width:260px"><label for="clAirline">편명 앞자리 (숫자만 있는 편명에 붙임)</label><input id="clAirline" value="${esc(S.settings.airline || '')}" maxlength="3" autocapitalize="characters" placeholder="OZ / KE"></div>
       </div>
+      ${showCodes ? `<div class="sec"><h3>Duty 코드 → 역할</h3>
+        <p class="help" style="margin:0 0 6px">회사 로그의 Duty 칸 코드를 로그북 역할로 바꿉니다. <b>자동</b>은 날짜가 가장 가까운 C(기장)·F(부기장) 비행을 따릅니다. 고른 값은 다음에도 씁니다.</p>
+        <table class="cl-table" style="min-width:0"><thead><tr><th>코드</th><th>줄 수</th><th>기간</th><th>역할</th></tr></thead><tbody>
+        ${[...codes].sort((a, b) => b[1].n - a[1].n).map(([c, x]) => `<tr><td class="mono"><b>${esc(c)}</b></td><td class="mono">${x.n}</td><td class="mono">${esc(x.from.slice(0, 4))}${x.to.slice(0, 4) !== x.from.slice(0, 4) ? '~' + esc(x.to.slice(0, 4)) : ''}</td>
+          <td><select data-duty="${esc(c)}">${FN_SHORT.map(([k, l]) => `<option value="${k}"${(dm[c] || CL.dutyFn(c) || 'auto') === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td></tr>`).join('')}
+        </tbody></table></div>` : ''}
+      ${snap ? `<div class="sec"><h3>회사 누계 (AFLIS ${esc(coDate(summary.asOf))})</h3>
+        <p style="margin:0 0 6px">Total <b class="mono">${hm(summary.total)}</b> · ${esc('A320')} <b class="mono">${hm(summary.typeTotal)}</b> · CAP <b class="mono">${hm(summary.pic)}</b> · Night <b class="mono">${hm(summary.night)}</b> · Instrument <b class="mono">${hm(summary.instrument)}</b></p>
+        <p class="help" style="margin:0">요약 › 회사 로그 형식의 Flight Summary는 이 값에 ${esc(coDate(summary.asOf))} 뒤의 비행을 더해 보여 줍니다.${CLS.pdf && Math.abs(sumBlock - summary.total) > 60 ? ` 회사는 교대·편승 등을 다르게 세므로 표의 블록 합계(${hm(sumBlock)})와 다릅니다. 로그북 누계(ICAO·FAA)는 기록 합계를 씁니다.` : ''}</p>
+        ${fillProfile ? `<label style="display:inline-flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="clProfile" checked style="width:20px;height:20px;min-height:0"> 비어 있는 조종사 정보 채우기 (${esc(hdr.name)} · ${esc(hdr.empNo)} · ${esc(hdr.nationality)})</label>` : ''}
+      </div>` : ''}
+      ${zeroCarry ? `<div class="sec"><h3>이월 누계</h3>
+        <p style="margin:0 0 6px">PDF에 첫 비행(${esc(coDate(first))})부터 모두 들어 있으므로 이월 누계는 <b>0</b>(${esc(coDate(carry.asOf))}까지)이면 됩니다.</p>
+        <label style="display:inline-flex;gap:8px;align-items:center"><input type="checkbox" id="clCarry" checked style="width:20px;height:20px;min-height:0"> 이월 누계를 0으로 맞추기${S.settings.carry && S.settings.carry.total ? ` (지금: ${hm(S.settings.carry.total)}, ${esc(S.settings.carry.asOf || '')}까지)` : ''}</label>
+      </div>` : ''}
       ${hasCarry ? `<div class="sec"><h3>이월 누계 (Flight Summary 기준)</h3>
         <p style="margin:0 0 6px">${esc(carry.asOf.replace(/-/g, '/'))}까지: 총 <b class="mono">${hm(carry.total)}</b> · CAP <b class="mono">${hm(carry.pic)}</b> · 야간 <b class="mono">${hm(carry.night)}</b> · 계기 <b class="mono">${hm(carry.instrument)}</b></p>
         <p class="help" style="margin:0 0 6px">표의 누계(총 ${hm(summary.total)})에서 이 표의 비행을 뺀 값입니다. 이 표의 비행은 아래에서 기록으로 들어갑니다.</p>
         <label style="display:inline-flex;gap:8px;align-items:center"><input type="checkbox" id="clCarry" ${S.settings.carry && S.settings.carry.total ? '' : 'checked'} style="width:20px;height:20px;min-height:0"> 이월 누계를 이 값으로 바꾸기${S.settings.carry && S.settings.carry.total ? ` (지금: ${hm(S.settings.carry.total)}, ${esc(S.settings.carry.asOf || '')}까지)` : ''}</label>
       </div>` : ''}
-      <div style="overflow-x:auto"><table class="cl-table">
+      ${shown.length ? `<div style="overflow-x:auto"><table class="cl-table">
         <thead><tr><th>처리</th><th>Date</th><th>FLT</th><th>Route</th><th>HL</th><th>Duty</th><th>R/O (UTC)</th><th>R/I (UTC)</th><th>Block</th><th>T/S</th><th>N/T</th><th>I/T</th><th>T/O</th><th>L/D</th></tr></thead>
-        <tbody>${rows.map((r, i) => `
+        <tbody>${shown.map(i => [rows[i], i]).map(([r, i]) => `
           <tr class="${r.ok ? '' : 'warn'}${r.dup && r.same ? ' dup' : ''}">
             <td>${actSel(i, r)}</td>
-            <td class="mono">${esc(r.logDate.slice(5).replace('-', '/'))}</td>
+            <td class="mono">${esc((compact ? r.logDate.slice(2) : r.logDate.slice(5)).replace(/-/g, '/'))}</td>
             <td>${cell(i, 'flightNumber', r.flightNumber, '7ch')}</td>
             <td>${cell(i, 'route', r.origin + '-' + r.destination, '8ch')}</td>
             <td>${cell(i, 'registration', r.registration, '7ch')}</td>
@@ -1519,9 +1587,9 @@
             <td><input type="checkbox" data-cl="${i}" data-k="landing" ${r.landing ? 'checked' : ''}></td>
           </tr>
           ${r.issues.length || r.dup || r.plan ? `<tr class="${r.ok ? '' : 'warn'}"><td></td><td colspan="13" class="iss">${[r.dup ? (r.same ? '이미 같은 기록이 있음' : `이미 있는 기록과 다름: ${r.diff}`) : '', r.plan ? '예정 비행을 이 기록으로 바꿉니다' : ''].concat(r.issues).filter(Boolean).map(esc).join(' · ')}</td></tr>` : ''}`).join('')}
-        </tbody></table></div>
+        </tbody></table></div>` : ''}
       ${extra ? `<div class="sec" style="margin-top:12px"><h3>Check 현황 · T/O & L/D 훈련</h3>
-        <p class="help" style="margin:0 0 6px">사진에서 읽은 줄입니다. 이미 있는 것은 빼 두었습니다. 칸을 눌러 고칠 수 있습니다.</p>
+        <p class="help" style="margin:0 0 6px">${CLS.pdf ? 'PDF' : '사진'}에서 읽은 줄입니다. 이미 있는 것은 빼 두었습니다. 칸을 눌러 고칠 수 있습니다.</p>
         <table class="cl-table" style="min-width:0"><thead><tr><th>넣기</th><th>구분</th><th>Date</th><th>Course</th><th>SIM/RTE</th><th>Note</th></tr></thead><tbody>
         ${(CLS.checks || []).map((x, i) => `<tr class="${x.have ? 'dup' : ''}"><td><input type="checkbox" data-ck="${i}" data-k="use" ${x.have ? '' : 'checked'}></td><td>Check</td>
           <td><input type="text" data-ck="${i}" data-k="date" value="${esc(x.date)}" style="width:11ch"></td><td><input type="text" data-ck="${i}" data-k="course" value="${esc(x.course)}" style="width:24ch"></td>
@@ -1536,10 +1604,18 @@
   /** 검토 표에서 고친 값 반영 */
   function readCompanyRow(i) {
     const r = Object.assign({}, CLS.rows[i]);
+    const pre = ($('clAirline').value || '').trim().toUpperCase();
+    if (!document.querySelector(`[data-cl="${i}"][data-k="act"]`)) {
+      r.act = r.dup ? (r.same ? 'skip' : 'update') : 'add';
+      if (r.act === 'skip') return null;
+      r.flightNumber = /^\d/.test(r.flightNumber) ? pre + r.flightNumber : r.flightNumber;
+      r.registration = normReg(r.registration);
+      return r;
+    }
     const v = k => { const el = document.querySelector(`[data-cl="${i}"][data-k="${k}"]`); return el ? (el.type === 'checkbox' ? el.checked : el.value.trim()) : null; };
     r.act = v('act') || 'add';
     if (r.act === 'skip') return null;
-    const pre = ($('clAirline').value || '').trim().toUpperCase(), f = (v('flightNumber') || '').toUpperCase().replace(/\s+/g, '');
+    const f = (v('flightNumber') || '').toUpperCase().replace(/\s+/g, '');
     r.flightNumber = /^\d/.test(f) ? pre + f : f;
     const [o, d] = v('route').toUpperCase().split(/\W+/);
     r.origin = o || r.origin; r.destination = d || r.destination;
@@ -1562,7 +1638,10 @@
 
   $('clCancel').addEventListener('click', () => { if (confirm('가져오지 않고 닫을까요?')) $('clDlg').close(); });
   $('clImport').addEventListener('click', async () => {
+    const dutyMap = Object.assign({}, S.settings.dutyMap);
+    document.querySelectorAll('[data-duty]').forEach(el => { dutyMap[el.dataset.duty] = el.value; });
     const picked = CLS.rows.map((_, i) => readCompanyRow(i)).filter(Boolean);
+    CL.resolveDuty(picked, dutyMap);
     const bad = picked.filter(r => r.out == null || r.in == null || !r.block);
     if (bad.length) return toast(`R/O·R/I·Block을 확인해 주세요: ${bad.map(r => r.logDate.slice(5) + ' ' + r.flightNumber).join(', ')}`, 7000);
     const opts = calcOpts({ airline: S.settings.airline });
@@ -1592,7 +1671,23 @@
     for (const e of list) { const i = S.entries.findIndex(x => x.id === e.id); if (i >= 0) S.entries[i] = e; else S.entries.push(e); }
     const carryOn = $('clCarry') && $('clCarry').checked && CLS.carry;
     const patch = {};
-    if (carryOn) patch.carry = Object.assign({}, S.settings.carry, CLS.carry);
+    if (carryOn) patch.carry = CLS.pdf && !(CLS.carry.total > 0) ? { asOf: CLS.carry.asOf } : Object.assign({}, S.settings.carry, CLS.carry);
+    if (document.querySelector('[data-duty]')) patch.dutyMap = dutyMap;
+    const sm = CLS.summary || {};
+    const oldSnap = S.settings.companySnap;
+    if (sm.total != null && sm.asOf && (!oldSnap || !oldSnap.asOf || sm.asOf >= oldSnap.asOf)) {
+      patch.companySnap = { asOf: sm.asOf, typeName: 'A320', total: sm.total, typeTotal: sm.typeTotal, typePic: sm.typePic, pic: sm.pic,
+        night: sm.night, instrument: sm.instrument, recent: sm.recent || null, header: CLS.header || (oldSnap && oldSnap.header) || null };
+    }
+    if ($('clProfile') && $('clProfile').checked && CLS.header) {
+      const h = CLS.header, pf = Object.assign({}, S.settings.profile);
+      const ko = (/^([^(]+)\(/.exec(h.name) || [])[1], en = (/\(([^)]+)\)/.exec(h.name) || [])[1];
+      if (!pf.name && ko) pf.name = ko.trim();
+      if (!pf.nameEn && en) pf.nameEn = en.split('/').map(x => x.trim()).filter(Boolean).reverse().join(' ');
+      if (!pf.empNo) pf.empNo = h.empNo;
+      if (!pf.nationality) pf.nationality = h.nationality;
+      patch.profile = pf;
+    }
     if (newCk.length) patch.checks = (S.settings.checks || []).concat(newCk);
     if (newTr.length) patch.toTraining = (S.settings.toTraining || []).concat(newTr);
     if (Object.keys(patch).length) await saveSettings(patch);
