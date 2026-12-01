@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.12.01-9'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '1.0'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -675,7 +675,7 @@
         <datalist id="tzList">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map(z => `<option value="${esc(z)}">`).join('')}</datalist>
         <div class="actions"><button class="btn" id="addApt">공항 추가</button></div>
       </div>
-      <p class="help">기록 ${live().length}건 · 앱 버전 ${esc(window.LOGBOOK_VERSION || '')}</p>`;
+      <p class="help">기록 ${live().length}건 · 앱 버전 v${esc(window.LOGBOOK_VERSION || '')} · 오른쪽 위 <b>↻</b>를 누르면 최신 버전으로 새로 고칩니다 (기록은 그대로).</p>`;
 
     DB.persist().then(ok => {
       const el = $('persistInfo');
@@ -2190,6 +2190,21 @@
     DB.persist();
     if (DRIVE.signedIn() && navigator.onLine) sync(false);
     startICloud(); // 로그인돼 있으면 onChange → 자동 동기화
+    // 새로 고침: 새 버전이 있는지 확인하고 다시 불러옴 (기록은 이 기기 저장소에 그대로)
+    $('reloadBtn').title = `새로 고침 (지금 v${window.LOGBOOK_VERSION})`;
+    $('reloadBtn').textContent = `↻ v${window.LOGBOOK_VERSION}`;
+    $('reloadBtn').addEventListener('click', async () => {
+      if (S.syncing) return toast('동기화가 끝나면 다시 눌러 주세요.');
+      busy(true, '최신 버전 확인 중…');
+      try {
+        const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+        if (reg && navigator.onLine) {
+          await Promise.race([reg.update(), new Promise(r => setTimeout(r, 5000))]);
+          if (reg.waiting) reg.waiting.postMessage('skipWaiting');
+        }
+      } catch (e) { /* 오프라인이면 그냥 다시 불러옴 */ }
+      location.reload();
+    });
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
