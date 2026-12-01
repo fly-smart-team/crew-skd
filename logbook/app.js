@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.12.01-5'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.12.01-6'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -791,6 +791,7 @@
           <div class="field"><label for="prFrom">시작일 (비우면 처음부터)</label><input type="date" id="prFrom" value="${esc(po.from)}"></div>
           <div class="field"><label for="prTo">종료일 (비우면 오늘까지)</label><input type="date" id="prTo" value="${esc(po.through)}"></div>
           <div class="field"><label for="prRows">페이지당 줄 수</label>${selectHtml('prRows', [['10', '10'], ['12', '12'], ['15', '15'], ['18', '18'], ['20', '20']], String(po.rowsPerPage))}</div>
+          ${st.carry && st.carry.basis === 'company' ? `<div class="field"><label for="prBasis">${esc(coDate(st.carry.asOf))}까지의 비행</label>${selectHtml('prBasis', [['records', '한 줄씩 모두 출력 (합계 = 기록 합계)'], ['company', '회사 누계 한 줄로 (합계 = 회사 누계)']], po.basis || 'records')}</div>` : ''}
         </div>
         <p class="help" id="prInfo"></p>
         <div class="actions">
@@ -805,6 +806,7 @@
     $('prFrom').addEventListener('change', ev => save({ from: ev.target.value }));
     $('prTo').addEventListener('change', ev => save({ through: ev.target.value }));
     $('prRows').addEventListener('change', ev => save({ rowsPerPage: +ev.target.value }));
+    if ($('prBasis')) $('prBasis').addEventListener('change', ev => save({ basis: ev.target.value }));
     $('prPrint').addEventListener('click', () => { drawPrint(); window.print(); });
     $('prCsv').addEventListener('click', () => {
       const p = currentPrintOpts();
@@ -815,15 +817,19 @@
 
   function currentPrintOpts() {
     const po = Object.assign({ format: 'icao', rowsPerPage: 15, from: '', through: '' }, S.settings.print || {});
+    // 회사 누계 기준이어도 출력은 기본으로 모든 비행을 한 줄씩 (그 경우 합계는 기록 합계)
+    const c = S.settings.carry || {};
+    const carry = c.basis === 'company' && (po.basis || 'records') === 'records' ? null : c;
     return { format: po.format, rowsPerPage: po.rowsPerPage, from: po.from || null, through: po.through || null,
-      carry: S.settings.carry, airports, aircraft: S.settings.aircraft };
+      carry, airports, aircraft: S.settings.aircraft, basis: c.basis === 'company' ? po.basis || 'records' : null };
   }
 
   function drawPrint() {
     const opts = currentPrintOpts();
     const log = L.buildLog(S.entries, opts);
     const fmt = log.format, cols = log.cols, pf = S.settings.profile || {};
-    $('prInfo').textContent = `${fmt.name} · ${log.rowCount}건 · ${log.pages.length}페이지 · ${fmt.note}`;
+    $('prInfo').textContent = `${fmt.name} · ${log.rowCount}건 · ${log.pages.length}페이지 · ${fmt.note}` +
+      (opts.basis === 'records' ? ' · 모든 비행을 한 줄씩 출력합니다. 합계는 기록 합계라 회사 누계와 다를 수 있습니다(회사 누계는 회사 형식 첫 페이지 Flight Summary).' : opts.basis === 'company' ? ` · ${coDate(S.settings.carry.asOf)}까지는 "이전 페이지까지"에 회사 누계로 들어갑니다.` : '');
     // 머리글 두 줄: group이 같은 칸끼리 묶음
     const groups = [];
     cols.forEach(c => { const g = c.group || ''; const last = groups[groups.length - 1]; if (last && last.g === g && g) last.n++; else groups.push({ g, n: 1, c }); });
