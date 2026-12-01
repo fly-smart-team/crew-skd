@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.12.01-6'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.12.01-7'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -379,14 +379,15 @@
         </div>
         <div class="rec">
           <b>FAA — 계기 6개월</b><br>${state(faa.instrument.isCurrent, '충족', '미달 (접근 6회·체공)')}
-          <p class="help">계기 접근 ${faa.instrument.approaches}회 · 체공 ${faa.instrument.holding}회</p>
+          <p class="help">최근 6개월(${esc(new Date(faa.instrument.from).toISOString().slice(0, 7).replace('-', '/'))}부터): 계기 접근 <b>${faa.instrument.approaches}</b>/6회 ${faa.instrument.approaches >= 6 ? '✓' : ''} · 체공 <b>${faa.instrument.holding}</b>/1회 ${faa.instrument.holding ? '✓' : '— 입력 화면의 체공(Holding)을 체크해야 셉니다'}</p>
+          <p class="help">회사 로그에는 접근·체공 기록이 없어 앱에서 넣은 비행만 셉니다. 항공사 운항 조종사는 회사 정기 심사로 계기 자격을 유지하므로 참고용입니다.</p>
           ${faa.instrument.validUntil ? `<p class="help"><b>${fmtDate(faa.instrument.validUntil)}</b>까지</p>` : ''}
         </div>
       </div>
       <h2>누계</h2>
       <div class="cards">${timeCards}</div>
       <div class="cards" style="margin-top:10px">${countCards}</div>
-      <p class="help">${c.asOf ? `이월 누계(${esc(c.asOf)}까지) + 그 뒤 앱 기록. ` : ''}설정 › 이월 누계에서 바꿀 수 있습니다.</p>
+      <p class="help">${c.asOf ? `이월 누계(${esc(c.asOf)}까지) + 그 뒤 앱 기록. ` : ''}설정 › 이월 누계에서 바꿀 수 있습니다. 계기 접근은 회사 로그에 없어서 앱에서 넣은 접근만 셉니다.</p>
       ${crewTop.length ? `<h2>자주 함께 탄 조종사</h2>
       <ul class="list-plain">${crewTop.map(p => `<li><button class="btn sm" data-crew="${esc(p.name)}">${esc(p.name)}</button><span class="help mono">${p.count}회 · 마지막 ${esc(p.last.replace(/-/g, '/'))}</span></li>`).join('')}</ul>
       <p class="help">이름을 누르면 함께 탄 비행만 보여 줍니다. 로그북 탭 검색창에 이름을 넣어도 됩니다.</p>` : ''}
@@ -895,7 +896,8 @@
     if (!e.isSimulator) {
       if (!e.registration) e.registration = S.settings.regPrefix || '';
       if (!e.flightNumber) e.flightNumber = airlineFor(e.logDate);
-      if (!e.approachType && !e.approaches) { e.approaches = 1; e.approachType = 'ILS'; }
+      // 기본 접근 1회(ILS)는 아직 기록 안 한 비행에만. 이미 저장한 기록·회사 로그에서 온 기록은 그대로
+      if (!e.approachType && !e.approaches && e.source !== 'companylog' && (e.planned || e.out == null)) { e.approaches = 1; e.approachType = 'ILS'; }
     }
     const hh = ms => (ms == null ? '' : L.zulu(ms));
     const f = L.fnOf(e);
@@ -946,7 +948,7 @@
 
   /** 예정 비행 → 기록할 초안 (역할·기장 이름은 스케줄 것을 유지) */
   function planDraft(e) {
-    if (!e.approachType) e = Object.assign({}, e, { approaches: e.approaches || 1, approachType: 'ILS' });
+    if (!e.approachType && !e.approaches) e = Object.assign({}, e, { approaches: 1, approachType: 'ILS' });
     return draftFrom(e, { fromPlan: true, fnTouched: true, outDate: e.schedOut != null ? utcDate(e.schedOut) : utcDate(Date.now()), role: null });
   }
 
@@ -1172,8 +1174,8 @@
         if (i < 3) body.querySelector(`[data-t="${order[i + 1]}"]`).focus();
       }
     }));
-    if ($('apCount')) $('apCount').addEventListener('change', ev => { e.approaches = +ev.target.value; });
-    if ($('apType')) $('apType').addEventListener('change', ev => { e.approachType = ev.target.value; });
+    if ($('apCount')) $('apCount').addEventListener('change', ev => { e.approaches = +ev.target.value; D.apTouched = true; });
+    if ($('apType')) $('apType').addEventListener('change', ev => { e.approachType = ev.target.value; D.apTouched = true; });
     if ($('savePlan')) $('savePlan').addEventListener('click', () => savePlanned().catch(err => toast('저장 실패: ' + err.message, 6000)));
     const fnSel = $('fnSel');
     if (fnSel) fnSel.addEventListener('change', () => {
@@ -1192,6 +1194,12 @@
       else if (['RELIEF', 'OBS'].includes(L.fnOf(e))) { const c = L.careerAt(S.settings.careers, e.logDate || todayIn(S.settings.tz)); e.fn = c ? c.fn : 'PIC'; }
       D.fnTouched = true;
       if ($('fnSel')) $('fnSel').value = L.fnOf(e);
+      // 계기 접근: 직접 고치지 않았으면 착륙한 조종사(PF·착륙만)만 1회, PM·이륙만·CRZ·Observer는 0
+      if (!D.apTouched && (D.isNew || D.fromPlan)) {
+        e.approaches = r[3] ? 1 : 0;
+        if (r[3] && !e.approachType) e.approachType = 'ILS';
+        if ($('apCount')) $('apCount').value = String(e.approaches);
+      }
       body.querySelectorAll('[data-role]').forEach(x => x.setAttribute('aria-pressed', x === b));
       $('role').classList.remove('need');
       const why = body.querySelector('.why'); if (why) why.remove();
