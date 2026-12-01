@@ -352,6 +352,9 @@
   defDuty('O', 'OBS', 'Observer');
   defDuty('EX', 'OBS', 'Deadheading (편승 — 비행시간에 넣지 않음)');
   defDuty('Y GY NY', 'OBS', 'Auditor');
+  // AFLIS 출력에만 나오는 코드 (조종사 확인)
+  defDuty('X Z Z1 2Q', 'OBS', 'Observer (AFLIS 코드)');
+  defDuty('A', 'OBS', 'Extra crew (AFLIS 코드)');
 
   /** 코드 → 표의 항목 (2F·3C처럼 숫자가 앞에 붙으면 뒤 글자로) */
   function dutyInfo(code) {

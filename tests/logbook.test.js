@@ -718,14 +718,15 @@ test('회사 Flight Log PDF: 글자 조각 → 줄 → 기록, Duty 코드 역�
   assert.deepEqual(r.summary, { total: 60000, typeTotal: 18000, typePic: 12000, pic: 12000, night: 15000, instrument: 36000, asOf: '2026-10-14' });
   assert.equal(r.header.empNo, '123456');
   CL.resolveDuty(r.rows, {});
-  assert.deepEqual(r.rows.map(x => x.fn), ['PIC', 'PIC', 'SIC', 'SIC']); // X·3E(표에 없음)는 가까운 기장·부기장 비행을 따름
+  assert.deepEqual(r.rows.map(x => x.fn), ['PIC', 'OBS', 'SIC', 'SIC']); // X는 Observer, 3E(표에 없음)는 가까운 기장·부기장 비행을 따름
+  assert.deepEqual(['A', '2Q', 'Z1', 'Z', 'X', 'Q'].map(c => CL.dutyFn(c)), ['OBS', 'OBS', 'OBS', 'OBS', 'OBS', null]);
   // FCRM 비행근무 Code 표
   const fake = (duty, logDate) => ({ duty, logDate });
   const rs = CL.resolveDuty([fake('F', '2012-01-01'), fake('T', '2012-01-02'), fake('R', '2012-01-03'), fake('C', '2022-01-01'), fake('T', '2022-01-02'),
     fake('R', '2022-01-03'), fake('L', '2022-01-04'), fake('GC', '2022-01-05'), fake('2D', '2022-01-06'), fake('EX', '2022-01-07'), fake('GK', '2022-01-08'), fake('3C', '2022-01-09'), fake('NU', '2012-01-04')]);
   assert.deepEqual(rs.map(x => x.fn), ['SIC', 'DUAL', 'SIC', 'PIC', 'PIC', 'PICUS', 'PIC', 'RELIEF', 'SIC', 'OBS', 'PIC', 'PIC', 'PICUS']);
   assert.deepEqual(rs.map(x => +x.instructing + 2 * x.examining), [0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 2, 0, 0]);
-  CL.resolveDuty(r.rows, { X: 'SIC' });
+  CL.resolveDuty(r.rows, { X: 'SIC' }); // 확인 화면에서 바꾼 값이 먼저
   assert.equal(b.fn, 'SIC');
   // 회사 날짜(출발지 현지 날짜) 유지
   const e = CL.rowToEntry(a, { airline: 'KE', tz: 'Asia/Seoul' });
