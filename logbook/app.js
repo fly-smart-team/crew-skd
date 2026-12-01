@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.12.01-8'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.12.01-9'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1655,6 +1655,8 @@
         </tbody></table></div>` : ''}
       ${extra ? `<div class="sec" style="margin-top:12px"><h3>Check 현황 · T/O & L/D 훈련</h3>
         <p class="help" style="margin:0 0 6px">${CLS.pdf ? 'PDF' : '사진'}에서 읽은 줄입니다. 이미 있는 것은 빼 두었습니다. 칸을 눌러 고칠 수 있습니다.</p>
+        ${(CLS.checks || []).some(x => x.kind === 'SIM') ? `<label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 8px"><input type="checkbox" id="clSim" checked style="width:20px;height:20px;min-height:0;flex:none;margin-top:2px">
+          <span>SIM Check를 <b>시뮬레이터 기록</b>으로도 넣기 — 90일 이착륙에 SIM이 들어갑니다.${summary && summary.recent ? ` 회사 기록의 최근 90일 SIM 이착륙(이륙 ${summary.recent.to.simDay + summary.recent.to.simNight} · 착륙 ${summary.recent.ld.simDay + summary.recent.ld.simNight})을 그 기간의 SIM 날짜에 나눠 넣습니다.` : ''} 시뮬레이터 시간은 모르므로 0:00입니다.</span></label>` : ''}
         <table class="cl-table" style="min-width:0"><thead><tr><th>넣기</th><th>구분</th><th>Date</th><th>Course</th><th>SIM/RTE</th><th>Note</th></tr></thead><tbody>
         ${(CLS.checks || []).map((x, i) => `<tr class="${x.have ? 'dup' : ''}"><td><input type="checkbox" data-ck="${i}" data-k="use" ${x.have ? '' : 'checked'}></td><td>Check</td>
           <td><input type="text" data-ck="${i}" data-k="date" value="${esc(x.date)}" style="width:11ch"></td><td><input type="text" data-ck="${i}" data-k="course" value="${esc(x.course)}" style="width:24ch"></td>
@@ -1732,6 +1734,24 @@
     const nid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const newCk = (CLS.checks || []).map((_, i) => readX('data-ck', i)).filter(x => x && /^\d{4}-\d\d-\d\d$/.test(x.date) && x.course).map(x => Object.assign(x, { id: nid() }));
     const newTr = (CLS.training || []).map((_, i) => readX('data-tr', i)).filter(x => x && /^\d{4}-\d\d-\d\d$/.test(x.date)).map(x => ({ id: nid(), date: x.date, course: x.course || 'T/O & L/D', note: x.note }));
+    // SIM Check → 시뮬레이터 기록 (이미 같은 날 시뮬레이터 기록이 있으면 건너뜀)
+    const sims = [];
+    if ($('clSim') && $('clSim').checked) {
+      const haveSim = new Set(S.entries.filter(e => !e.deleted && e.isSimulator).map(e => e.logDate));
+      const ck = [...new Map((CLS.checks || []).filter(x => x.kind === 'SIM' && /^\d{4}-\d\d-\d\d$/.test(x.date)).map(x => [x.date, x])).values()].sort((a, b) => a.date.localeCompare(b.date));
+      const sm = CLS.summary || {}, rc = sm.recent;
+      const since = sm.asOf ? new Date(Date.parse(sm.asOf) - 89 * 86400000).toISOString().slice(0, 10) : null;
+      const recent = ck.filter(x => since && x.date >= since && x.date <= sm.asOf);
+      const share = (n, i) => Math.floor(n / recent.length) + (i >= recent.length - (n % recent.length) ? 1 : 0); // 나머지는 최근 것에
+      for (const x of ck) {
+        if (haveSim.has(x.date)) continue;
+        const i = recent.indexOf(x);
+        const cnt = rc && i >= 0 ? { to: share(rc.to.simDay + rc.to.simNight, i), ld: share(rc.ld.simDay + rc.ld.simNight, i), nto: share(rc.to.simNight, i), nld: share(rc.ld.simNight, i) } : { to: 0, ld: 0, nto: 0, nld: 0 };
+        sims.push(Object.assign(L.newEntry({ isSimulator: true, logDate: x.date, aircraftType: S.settings.defaultType || 'A321', fstdType: 'FFS', flightNumber: x.course,
+          takeoffs: cnt.to, landings: cnt.ld, nightTakeoffs: cnt.nto, nightLandings: cnt.nld, block: 0, fstd: 0, remarks: [x.course, x.note].filter(Boolean).join(' · '), source: 'companylog' }), { updatedAt: Date.now() }));
+      }
+      list.push(...sims);
+    }
     await DB.putEntries(list);
     for (const e of list) { const i = S.entries.findIndex(x => x.id === e.id); if (i >= 0) S.entries[i] = e; else S.entries.push(e); }
     const basisOn = $('clBasis') && $('clBasis').checked;
@@ -1762,9 +1782,9 @@
     $('clDlg').close();
     LV.tab = 'rec'; saveLV();
     render(true);
-    const nAdd = list.length - nUpd;
+    const nAdd = list.length - nUpd - sims.length;
     toast(['회사 로그에서', nAdd ? `${nAdd}건 추가` : '', nUpd ? `${nUpd}건 고침` : '', !list.length ? '바뀐 기록 없음' : '',
-      newCk.length + newTr.length ? `Check·훈련 ${newCk.length + newTr.length}건` : '', basisOn ? '누계를 회사 기준으로 맞춤' : carryOn ? '이월 누계 맞춤' : ''].filter(Boolean).join(' · '), 6000);
+      newCk.length + newTr.length ? `Check·훈련 ${newCk.length + newTr.length}건` : '', sims.length ? `시뮬레이터 ${sims.length}건` : '', basisOn ? '누계를 회사 기준으로 맞춤' : carryOn ? '이월 누계 맞춤' : ''].filter(Boolean).join(' · '), 6000);
     markDirty();
   });
 
