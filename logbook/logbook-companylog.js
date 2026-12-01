@@ -321,20 +321,60 @@
     return Object.assign(extra, { rows, edgeWarning: false, pdf: true });
   }
 
-  /** Duty 칸 코드 → 역할. C=기장, F=부기장, I=교관, T=훈련, O=Observer, D·E=교대. 모르는 코드는 null(앞뒤 비행 따라감) */
+  /**
+   * Duty 코드 (회사 FCRM 6.3 Flight and Maintenance Log의 비행근무 Code)
+   * 1 Set / 2 Full Set Crews(J·G…) / 3 Pilots(P·N·M…). AFLIS 출력에서는 2·3 숫자가 앞에 붙기도 함(2F, 3C)
+   * [역할, 설명, 덧붙임] — 역할이 'ctx:A/B'이면 앞뒤 비행이 기장 시기면 A, 부기장 시기면 B
+   */
+  const DUTY_CODES = {};
+  const defDuty = (codes, fn, label, extra) => codes.split(' ').forEach(c => { DUTY_CODES[c] = { fn, label, extra: extra || {} }; });
+  defDuty('C JC PC', 'PIC', 'PIC (기장)');
+  defDuty('H JH PH', 'PIC', 'DLCP as a PIC');
+  defDuty('L JL PL', 'PIC', 'Instructor as a PIC (교관 기장)', { instructing: true });
+  defDuty('GC NC', 'RELIEF', 'Relief Captain (교대 기장)');
+  defDuty('D GD ND', 'SIC', 'Captain as non-PIC: Safety Crew·OE 오른쪽 좌석 F/O 근무');
+  defDuty('K GK NK', 'PIC', '(D)LCP as a Check Airman', { examining: true });
+  defDuty('GA NA', 'RELIEF', 'DLCP 기장 승격 후보 평가 (Relief)');
+  defDuty('GL NL', 'SIC', 'Instructor (not a PIC)', { instructing: true });
+  defDuty('GH', 'SIC', 'Check Airman who is not a PIC', { examining: true });
+  defDuty('MF', 'SIC', 'Route Captain');
+  defDuty('MU', 'SIC', 'Route Captain (기장 승격 후보 평가)');
+  defDuty('F GF NF', 'SIC', 'First Officer (부기장)');
+  defDuty('U GU NU', 'PICUS', 'F/O 기장 승격 후보 평가 (PICUS)');
+  defDuty('R GR', 'ctx:PICUS/SIC', 'Route Trainee (기장 시기 PICUS, 부기장 시기 SIC)');
+  defDuty('NR', 'PICUS', 'Route Trainee (Captain)');
+  defDuty('MR', 'SIC', 'Route Trainee (F/O)');
+  defDuty('B', 'DUAL', 'Captain under Aircraft Recurrent Training (not PIC)');
+  defDuty('T', 'ctx:PIC/DUAL', 'Instructor (Local Flight) as a PIC (부기장 시기는 훈련으로)', { instructing: true });
+  defDuty('JT', 'PIC', 'Instructor (Local Flight) as a PIC', { instructing: true });
+  defDuty('GT', 'SIC', 'Instructor (Local Flight)', { instructing: true });
+  defDuty('S GS', 'DUAL', 'Student (Local Flight)');
+  defDuty('O', 'OBS', 'Observer');
+  defDuty('EX', 'OBS', 'Deadheading (편승 — 비행시간에 넣지 않음)');
+  defDuty('Y GY NY', 'OBS', 'Auditor');
+
+  /** 코드 → 표의 항목 (2F·3C처럼 숫자가 앞에 붙으면 뒤 글자로) */
+  function dutyInfo(code) {
+    const c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (DUTY_CODES[c]) return DUTY_CODES[c];
+    const m = /^[23]([A-Z])$/.exec(c);
+    return m && DUTY_CODES[m[1]] ? DUTY_CODES[m[1]] : null;
+  }
+
+  /** 코드의 기본 역할 (앞뒤 비행에 따라 정해지는 코드·모르는 코드는 null) */
   function dutyFn(code) {
-    const c = String(code || '').toUpperCase().replace(/[^A-Z]/g, '');
-    const k = c.slice(-1);
-    return { C: 'PIC', I: 'PIC', F: 'SIC', T: 'DUAL', O: 'OBS', D: 'RELIEF', E: 'RELIEF' }[k] || null;
+    const d = dutyInfo(code);
+    return d && !/^ctx:/.test(d.fn) ? d.fn : null;
   }
 
   /**
    * 줄마다 역할 정하기. map: { 코드: 'PIC'|'SIC'|… | 'auto' }.
-   * 'auto'(또는 모르는 코드)는 날짜가 가장 가까운 C·F 비행의 역할을 따름
+   * 'auto'(또는 모르는 코드)는 날짜가 가장 가까운 기장·부기장 비행의 역할을 따름
    */
   function resolveDuty(rows, map) {
     map = map || {};
-    const own = rows.map(r => { const v = map[r.duty]; return v && v !== 'auto' ? v : dutyFn(r.duty); });
+    const info = rows.map(r => dutyInfo(r.duty));
+    const own = rows.map((r, i) => { const v = map[r.duty]; return v && v !== 'auto' ? v : info[i] && !/^ctx:/.test(info[i].fn) ? info[i].fn : null; });
     const known = [];
     rows.forEach((r, i) => { if (own[i] === 'PIC' || own[i] === 'SIC') known.push({ d: r.logDate, fn: own[i] }); });
     known.sort((a, b) => a.d.localeCompare(b.d));
@@ -346,7 +386,16 @@
       if (!b) return a.fn;
       return Math.abs(Date.parse(a.d) - Date.parse(d)) <= Math.abs(Date.parse(d) - Date.parse(b.d)) ? a.fn : b.fn;
     };
-    rows.forEach((r, i) => { r.fn = own[i] || near(r.logDate); });
+    rows.forEach((r, i) => {
+      const x = info[i], overridden = map[r.duty] && map[r.duty] !== 'auto';
+      if (own[i]) r.fn = own[i];
+      else if (x && /^ctx:/.test(x.fn)) { const [capt, fo] = x.fn.slice(4).split('/'); r.fn = near(r.logDate) === 'PIC' ? capt : fo; }
+      else r.fn = near(r.logDate);
+      // 교관·평가관 표시는 기장/부기장 역할일 때만 (부기장 시기의 T는 훈련이므로 교관 아님)
+      const ex = x && !overridden ? x.extra : {};
+      r.instructing = !!ex.instructing && r.fn !== 'DUAL';
+      r.examining = !!ex.examining;
+    });
     return rows;
   }
 
@@ -359,7 +408,7 @@
       logDate: r.logDate, aircraftType: r.aircraftType, registration: r.registration,
       flightNumber: /^\d/.test(r.flightNumber) ? ((opts && opts.airline) || '') + r.flightNumber : r.flightNumber,
       origin: o ? o.icao : r.origin, destination: d ? d.icao : r.destination, irregular: r.irregular,
-      fn, instructing: /I$/.test(r.duty || ''), duty: r.duty, out: r.out, in: r.in,
+      fn, instructing: r.instructing != null ? !!r.instructing : /I$/.test(r.duty || ''), examining: !!r.examining, duty: r.duty, out: r.out, in: r.in,
       block: r.block || 0, flight: r.flight || 0, night: r.night || 0, instrument: r.instrument || 0,
       nightManual: true, instrumentManual: true, takeoffs: r.takeoff ? 1 : 0, landings: r.landing ? 1 : 0,
       approaches: 0, approachType: '', source: 'companylog'
@@ -430,5 +479,5 @@
     return out;
   }
 
-  return { clockCands, splitDurations, parseRow, parseCompanyLog, parsePdfLog, linesFromPdfItems, dutyFn, resolveDuty, rowToEntry, carryFromSummary };
+  return { clockCands, splitDurations, parseRow, parseCompanyLog, parsePdfLog, linesFromPdfItems, dutyFn, dutyInfo, resolveDuty, rowToEntry, carryFromSummary };
 });

@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.11.30-1'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.12.01-1'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1501,14 +1501,16 @@
       if (r.plan) used.add(r.plan.id);
       r.same = ex ? Math.abs((ex.block || 0) - (r.block || 0)) <= 1 && Math.abs((ex.flight || 0) - (r.flight || 0)) <= 1
         && Math.abs((ex.night || 0) - (r.night || 0)) <= 1 && Math.abs((ex.instrument || 0) - (r.instrument || 0)) <= 1
-        && (ex.takeoffs > 0) === !!r.takeoff && (ex.landings > 0) === !!r.landing && (ex.registration || '') === normReg(r.registration) : false;
+        && (ex.takeoffs > 0) === !!r.takeoff && (ex.landings > 0) === !!r.landing && (ex.registration || '') === normReg(r.registration)
+        && (!r.fn || L.fnOf(ex) === r.fn) : false;
       r.diff = ex && !r.same ? [
         Math.abs((ex.block || 0) - (r.block || 0)) > 1 ? `Block ${hm(ex.block)}→${hm(r.block)}` : '',
         Math.abs((ex.flight || 0) - (r.flight || 0)) > 1 ? `T/S ${hm(ex.flight)}→${hm(r.flight)}` : '',
         Math.abs((ex.night || 0) - (r.night || 0)) > 1 ? `N/T ${hm(ex.night)}→${hm(r.night)}` : '',
         Math.abs((ex.instrument || 0) - (r.instrument || 0)) > 1 ? `I/T ${hm(ex.instrument)}→${hm(r.instrument)}` : '',
         (ex.takeoffs > 0) !== !!r.takeoff || (ex.landings > 0) !== !!r.landing ? 'T/O·L/D' : '',
-        (ex.registration || '') !== normReg(r.registration) ? `HL ${ex.registration || '—'}→${normReg(r.registration)}` : ''
+        (ex.registration || '') !== normReg(r.registration) ? `HL ${ex.registration || '—'}→${normReg(r.registration)}` : '',
+        r.fn && L.fnOf(ex) !== r.fn ? `역할 ${L.fnOf(ex)}→${r.fn}` : ''
       ].filter(Boolean).join(', ') : '';
     });
     const nDup = rows.filter(r => r.dup).length, nDiff = rows.filter(r => r.dup && !r.same).length;
@@ -1548,9 +1550,10 @@
         <div class="field" style="max-width:260px"><label for="clAirline">편명 앞자리 (숫자만 있는 편명에 붙임)</label><input id="clAirline" value="${esc(S.settings.airline || '')}" maxlength="3" autocapitalize="characters" placeholder="OZ / KE"></div>
       </div>
       ${showCodes ? `<div class="sec"><h3>Duty 코드 → 역할</h3>
-        <p class="help" style="margin:0 0 6px">회사 로그의 Duty 칸 코드를 로그북 역할로 바꿉니다. <b>자동</b>은 날짜가 가장 가까운 C(기장)·F(부기장) 비행을 따릅니다. 고른 값은 다음에도 씁니다.</p>
-        <table class="cl-table" style="min-width:0"><thead><tr><th>코드</th><th>줄 수</th><th>기간</th><th>역할</th></tr></thead><tbody>
+        <p class="help" style="margin:0 0 6px">회사 로그의 Duty 칸 코드를 로그북 역할로 바꿉니다. 뜻은 FCRM 6.3 Flight and Maintenance Log의 비행근무 Code 표를 따릅니다(2F·3C처럼 앞의 숫자는 승무원 편성). <b>자동</b>은 날짜가 가장 가까운 기장·부기장 비행을 따릅니다. 고른 값은 다음에도 씁니다.</p>
+        <table class="cl-table" style="min-width:0"><thead><tr><th>코드</th><th>줄 수</th><th>기간</th><th>뜻</th><th>역할</th></tr></thead><tbody>
         ${[...codes].sort((a, b) => b[1].n - a[1].n).map(([c, x]) => `<tr><td class="mono"><b>${esc(c)}</b></td><td class="mono">${x.n}</td><td class="mono">${esc(x.from.slice(0, 4))}${x.to.slice(0, 4) !== x.from.slice(0, 4) ? '~' + esc(x.to.slice(0, 4)) : ''}</td>
+          <td style="font-size:12px;max-width:26ch">${CL.dutyInfo(c) ? esc(CL.dutyInfo(c).label) : '<span style="color:var(--warn)">표에 없는 코드 (예전 코드?)</span>'}</td>
           <td><select data-duty="${esc(c)}">${FN_SHORT.map(([k, l]) => `<option value="${k}"${(dm[c] || CL.dutyFn(c) || 'auto') === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></td></tr>`).join('')}
         </tbody></table></div>` : ''}
       ${snap ? `<div class="sec"><h3>회사 누계 (AFLIS ${esc(coDate(summary.asOf))})</h3>
@@ -1606,7 +1609,8 @@
     const r = Object.assign({}, CLS.rows[i]);
     const pre = ($('clAirline').value || '').trim().toUpperCase();
     if (!document.querySelector(`[data-cl="${i}"][data-k="act"]`)) {
-      r.act = r.dup ? (r.same ? 'skip' : 'update') : 'add';
+      const sameNow = r.same || (r.dup && r.diff && r.diff.startsWith('역할') && !r.diff.includes(','));
+      r.act = r.dup ? (sameNow && L.fnOf(r.dup) === r.fn ? 'skip' : 'update') : 'add';
       if (r.act === 'skip') return null;
       r.flightNumber = /^\d/.test(r.flightNumber) ? pre + r.flightNumber : r.flightNumber;
       r.registration = normReg(r.registration);
@@ -1640,8 +1644,8 @@
   $('clImport').addEventListener('click', async () => {
     const dutyMap = Object.assign({}, S.settings.dutyMap);
     document.querySelectorAll('[data-duty]').forEach(el => { dutyMap[el.dataset.duty] = el.value; });
+    CL.resolveDuty(CLS.rows, dutyMap); // 고른 역할로 다시 (전체 줄 기준으로 앞뒤 비행 판단)
     const picked = CLS.rows.map((_, i) => readCompanyRow(i)).filter(Boolean);
-    CL.resolveDuty(picked, dutyMap);
     const bad = picked.filter(r => r.out == null || r.in == null || !r.block);
     if (bad.length) return toast(`R/O·R/I·Block을 확인해 주세요: ${bad.map(r => r.logDate.slice(5) + ' ' + r.flightNumber).join(', ')}`, 7000);
     const opts = calcOpts({ airline: S.settings.airline });
@@ -1656,7 +1660,7 @@
         if (!base.planned) {
           Object.assign(e, { approaches: base.approaches, approachType: base.approachType, holding: base.holding, examining: base.examining,
             flightNumber: base.flightNumber || e.flightNumber, aircraftType: base.aircraftType || e.aircraftType, off: base.off, on: base.on });
-          if (base.fn && base.fn !== 'PIC' && base.fn !== 'SIC') e.fn = base.fn; // CRZ·PICUS 같은 직접 고른 역할 유지
+          if (base.source !== 'companylog' && base.fn && base.fn !== 'PIC' && base.fn !== 'SIC') e.fn = base.fn; // 직접 고른 CRZ·PICUS 같은 역할 유지
           nUpd++;
         }
       }
