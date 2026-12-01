@@ -6,11 +6,11 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.12.01-7'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.12.01-8'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
-    airline: 'KE', prevAirline: 'OZ', airlineSince: '2026-12-17', regPrefix: 'HL',
+    showFaa: false, airline: 'KE', prevAirline: 'OZ', airlineSince: '2026-12-17', regPrefix: 'HL',
     carry: { asOf: '' }, airports: [], aircraft: [], careers: [], profile: {}, print: {}, savedFilters: [], checks: [], toTraining: [], updatedAt: 0
   };
   // [키, 이름, 이륙, 착륙, 그때 정할 역할(fn)] — CRZ·Observer는 이착륙 없이 역할도 바뀜
@@ -372,7 +372,7 @@
           </tbody></table>
           ${rec.validUntil ? `<p class="help">추가 이착륙이 없으면 <b>${fmtDate(rec.validUntil)}</b>까지</p>` : ''}
         </div>
-        <div class="rec">
+        ${st.showFaa ? `<div class="rec">
           <b>FAA — 야간 90일</b><br>${state(faa.night.isCurrent, '충족', '미달 (이륙·완전 정지 착륙 각 3회)')}
           <p class="help">일몰 1시간 후 ~ 일출 1시간 전 기준<br>이륙 ${faa.night.takeoffs} · 착륙 ${faa.night.landings}</p>
           ${faa.night.validUntil ? `<p class="help"><b>${fmtDate(faa.night.validUntil)}</b>까지</p>` : ''}
@@ -382,7 +382,7 @@
           <p class="help">최근 6개월(${esc(new Date(faa.instrument.from).toISOString().slice(0, 7).replace('-', '/'))}부터): 계기 접근 <b>${faa.instrument.approaches}</b>/6회 ${faa.instrument.approaches >= 6 ? '✓' : ''} · 체공 <b>${faa.instrument.holding}</b>/1회 ${faa.instrument.holding ? '✓' : '— 입력 화면의 체공(Holding)을 체크해야 셉니다'}</p>
           <p class="help">회사 로그에는 접근·체공 기록이 없어 앱에서 넣은 비행만 셉니다. 항공사 운항 조종사는 회사 정기 심사로 계기 자격을 유지하므로 참고용입니다.</p>
           ${faa.instrument.validUntil ? `<p class="help"><b>${fmtDate(faa.instrument.validUntil)}</b>까지</p>` : ''}
-        </div>
+        </div>` : ''}
       </div>
       <h2>누계</h2>
       <div class="cards">${timeCards}</div>
@@ -638,6 +638,7 @@
         <div class="field"><label for="sNight">야간 시간 기준</label>${selectHtml('sNight', [['civil', '시민박명 (ICAO·FAA 기록 기준)'], ['sunset', '일몰 ~ 일출']], st.night)}</div>
         <div class="field"><label for="sIfr">IFR 시간 (ICAO 10번 칸)</label>${selectHtml('sIfr', [['block', '블록시간과 같게'], ['flight', '비행시간(OFF→ON)과 같게'], ['manual', '직접 입력']], st.ifrRule)}</div>
         <div class="field"><label for="sInst">실계기 (회사 I/T·FAA Actual)</label>${selectHtml('sInst', [['flight2', '비행시간 − 2분 (회사 로그북과 같음)'], ['flight', '비행시간(OFF→ON)과 같게'], ['block', '블록시간과 같게'], ['manual', '직접 입력']], st.instrumentRule)}</div>
+        <div class="field"><label for="sShowFaa">요약의 FAA 최근 비행 요건 (야간 90일 · 계기 6개월)</label>${selectHtml('sShowFaa', [['0', '숨기기'], ['1', '보이기']], st.showFaa ? '1' : '0')}</div>
         ${field('sAirline', 'FLIGHT ID 기본 앞자리 (항공사 코드)', st.airline, 'autocapitalize="characters" maxlength="3" placeholder="KE"')}
         ${field('sPrevAirline', '이전 항공사 코드 (아래 날짜 전 비행)', st.prevAirline || '', 'autocapitalize="characters" maxlength="3" placeholder="OZ"')}
         <div class="field"><label for="sAirlineSince">위 기본 앞자리를 쓰기 시작한 날</label><input type="date" id="sAirlineSince" value="${esc(st.airlineSince || '')}"></div>
@@ -725,6 +726,7 @@
     $('sAirline').addEventListener('change', ev => saveSettings({ airline: ev.target.value.trim().toUpperCase() }));
     $('sPrevAirline').addEventListener('change', ev => saveSettings({ prevAirline: ev.target.value.trim().toUpperCase() }));
     $('sAirlineSince').addEventListener('change', ev => saveSettings({ airlineSince: ev.target.value }));
+    $('sShowFaa').addEventListener('change', ev => saveSettings({ showFaa: ev.target.value === '1' }));
     $('sRegPre').addEventListener('change', ev => saveSettings({ regPrefix: ev.target.value.trim().toUpperCase() }));
     // 기종
     $('addAc').addEventListener('click', async () => {
