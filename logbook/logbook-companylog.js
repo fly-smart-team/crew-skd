@@ -322,39 +322,56 @@
   }
 
   /**
-   * Duty 코드 (회사 FCRM 6.3 Flight and Maintenance Log의 비행근무 Code)
-   * 1 Set / 2 Full Set Crews(J·G…) / 3 Pilots(P·N·M…). AFLIS 출력에서는 2·3 숫자가 앞에 붙기도 함(2F, 3C)
+   * Duty 코드. 회사 로그(AFLIS)는 FOM 13.17 Flight Crew Duty Code를 씀:
+   * 한 글자 코드 + 앞의 숫자(2 = 2 Sets, 3 = 3 Pilots, 예 2C·3D·3E).
+   * 두 글자 코드(JC·GC·NF 등)는 FCRM 6.3 Flight and Maintenance Log 표 (2 Full Set: J·G, 3 Pilots: P·N·M).
    * [역할, 설명, 덧붙임] — 역할이 'ctx:A/B'이면 앞뒤 비행이 기장 시기면 A, 부기장 시기면 B
    */
   const DUTY_CODES = {};
   const defDuty = (codes, fn, label, extra) => codes.split(' ').forEach(c => { DUTY_CODES[c] = { fn, label, extra: extra || {} }; });
-  defDuty('C JC PC', 'PIC', 'PIC (기장)');
-  defDuty('H JH PH', 'PIC', 'DLCP as a PIC');
-  defDuty('L JL PL', 'PIC', 'Instructor as a PIC (교관 기장)', { instructing: true });
+  // FOM 13.17
+  defDuty('C', 'PIC', '기장 — 첫번째 PIC 임무');
+  defDuty('D', 'RELIEF', '기장 — 두번째 PIC 임무 (교대 기장)');
+  defDuty('F', 'SIC', '부기장 (훈련 보조 운항승무원 포함)');
+  defDuty('L', 'PIC', '비행교관/교관정기심사', { instructing: true });
+  defDuty('SL', 'OBS', '선임비행교관 — Jump Seat 임무');
+  defDuty('R', 'PICUS', '수습 기장/수습 비행교관 (승격 훈련), 기장자격 재획득 훈련');
+  defDuty('T', 'DUAL', '수습 부기장 (훈련비행), 부기장자격 재획득 훈련');
+  defDuty('E', 'ctx:PIC/RELIEF', '항로기장 (Route Captain) — 부기장 시기는 교대로');
+  defDuty('P', 'PIC', '기장 정기/수시 자격심사');
+  defDuty('Q', 'SIC', '부기장 정기/수시 자격심사');
+  defDuty('H', 'PIC', '검열운항승무원 (사내 심사관)', { examining: true });
+  defDuty('K', 'OBS', '위촉심사관/운항자격심사관/운항감독 (후방석)');
+  defDuty('M', 'PIC', '위촉심사관의 정기/수시 심사');
+  defDuty('G', 'PICUS', '기장 승급·전환·재자격 심사, 외국인 기장 입사 심사, 교관/심사관 임용 심사');
+  defDuty('J', 'SIC', '부기장 초기·전환·재자격 심사, 외국인 부기장 입사 심사');
+  defDuty('A', 'OBS', 'Deadhead Transportation Crew (Extra)');
+  defDuty('O', 'OBS', 'Observation');
+  defDuty('V', 'OBS', '검열운항승무원 자격획득 후방석 관찰훈련');
+  defDuty('Z', 'OBS', '품질감독관 (후방석)');
+  defDuty('X Z1 2Q', 'OBS', 'Observer (조종사 확인)');
+  // FCRM 6.3 (두 글자 코드와 새로 생긴 코드)
+  defDuty('JC PC', 'PIC', 'PIC (기장)');
+  defDuty('JH PH', 'PIC', 'DLCP as a PIC');
+  defDuty('JL PL', 'PIC', 'Instructor as a PIC (교관 기장)', { instructing: true });
   defDuty('GC NC', 'RELIEF', 'Relief Captain (교대 기장)');
-  defDuty('D GD ND', 'SIC', 'Captain as non-PIC: Safety Crew·OE 오른쪽 좌석 F/O 근무');
-  defDuty('K GK NK', 'PIC', '(D)LCP as a Check Airman', { examining: true });
+  defDuty('GD ND', 'SIC', 'Captain as non-PIC: Safety Crew·OE 오른쪽 좌석 F/O 근무');
+  defDuty('GK NK', 'PIC', '(D)LCP as a Check Airman', { examining: true });
   defDuty('GA NA', 'RELIEF', 'DLCP 기장 승격 후보 평가 (Relief)');
   defDuty('GL NL', 'SIC', 'Instructor (not a PIC)', { instructing: true });
   defDuty('GH', 'SIC', 'Check Airman who is not a PIC', { examining: true });
   defDuty('MF', 'SIC', 'Route Captain');
   defDuty('MU', 'SIC', 'Route Captain (기장 승격 후보 평가)');
-  defDuty('F GF NF', 'SIC', 'First Officer (부기장)');
+  defDuty('GF NF', 'SIC', 'First Officer (부기장)');
   defDuty('U GU NU', 'PICUS', 'F/O 기장 승격 후보 평가 (PICUS)');
-  defDuty('R GR', 'ctx:PICUS/SIC', 'Route Trainee (기장 시기 PICUS, 부기장 시기 SIC)');
-  defDuty('NR', 'PICUS', 'Route Trainee (Captain)');
+  defDuty('GR NR', 'PICUS', 'Route Trainee (Captain)');
   defDuty('MR', 'SIC', 'Route Trainee (F/O)');
   defDuty('B', 'DUAL', 'Captain under Aircraft Recurrent Training (not PIC)');
-  defDuty('T', 'ctx:PIC/DUAL', 'Instructor (Local Flight) as a PIC (부기장 시기는 훈련으로)', { instructing: true });
   defDuty('JT', 'PIC', 'Instructor (Local Flight) as a PIC', { instructing: true });
   defDuty('GT', 'SIC', 'Instructor (Local Flight)', { instructing: true });
   defDuty('S GS', 'DUAL', 'Student (Local Flight)');
-  defDuty('O', 'OBS', 'Observer');
-  defDuty('EX', 'OBS', 'Deadheading (편승 — 비행시간에 넣지 않음)');
+  defDuty('EX', 'OBS', 'Deadheading (편승)');
   defDuty('Y GY NY', 'OBS', 'Auditor');
-  // AFLIS 출력에만 나오는 코드 (조종사 확인)
-  defDuty('X Z Z1 2Q', 'OBS', 'Observer (AFLIS 코드)');
-  defDuty('A', 'OBS', 'Extra crew (AFLIS 코드)');
 
   /** 코드 → 표의 항목 (2F·3C처럼 숫자가 앞에 붙으면 뒤 글자로) */
   function dutyInfo(code) {

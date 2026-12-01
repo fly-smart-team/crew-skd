@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.12.01-2'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.12.01-3'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1550,7 +1550,7 @@
         <div class="field" style="max-width:260px"><label for="clAirline">편명 앞자리 (숫자만 있는 편명에 붙임)</label><input id="clAirline" value="${esc(S.settings.airline || '')}" maxlength="3" autocapitalize="characters" placeholder="OZ / KE"></div>
       </div>
       ${showCodes ? `<div class="sec"><h3>Duty 코드 → 역할</h3>
-        <p class="help" style="margin:0 0 6px">회사 로그의 Duty 칸 코드를 로그북 역할로 바꿉니다. 뜻은 FCRM 6.3 Flight and Maintenance Log의 비행근무 Code 표를 따릅니다(2F·3C처럼 앞의 숫자는 승무원 편성). <b>자동</b>은 날짜가 가장 가까운 기장·부기장 비행을 따릅니다. 고른 값은 다음에도 씁니다.</p>
+        <p class="help" style="margin:0 0 6px">회사 로그의 Duty 칸 코드를 로그북 역할로 바꿉니다. 뜻은 FOM 13.17 Duty Code(두 글자 코드는 FCRM 6.3)를 따릅니다. 2F·3C처럼 앞의 숫자는 편성(2 Sets·3 Pilots)입니다. <b>자동</b>은 날짜가 가장 가까운 기장·부기장 비행을 따릅니다. 고른 값은 다음에도 씁니다.</p>
         <table class="cl-table" style="min-width:0"><thead><tr><th>코드</th><th>줄 수</th><th>기간</th><th>뜻</th><th>역할</th></tr></thead><tbody>
         ${[...codes].sort((a, b) => b[1].n - a[1].n).map(([c, x]) => `<tr><td class="mono"><b>${esc(c)}</b></td><td class="mono">${x.n}</td><td class="mono">${esc(x.from.slice(0, 4))}${x.to.slice(0, 4) !== x.from.slice(0, 4) ? '~' + esc(x.to.slice(0, 4)) : ''}</td>
           <td style="font-size:12px;max-width:26ch">${CL.dutyInfo(c) ? esc(CL.dutyInfo(c).label) : '<span style="color:var(--warn)">표에 없는 코드 (예전 코드?)</span>'}</td>
