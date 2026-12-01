@@ -331,7 +331,7 @@
   const defDuty = (codes, fn, label, extra) => codes.split(' ').forEach(c => { DUTY_CODES[c] = { fn, label, extra: extra || {} }; });
   // FOM 13.17
   defDuty('C', 'PIC', '기장 — 첫번째 PIC 임무');
-  defDuty('D', 'RELIEF', '기장 — 두번째 PIC 임무 (교대 기장)');
+  defDuty('D', 'OBS', '기장 — 두번째 PIC (2 Sets·3 Pilots Quick turn, 회사도 비행시간에 넣지 않음)');
   defDuty('F', 'SIC', '부기장 (훈련 보조 운항승무원 포함)');
   defDuty('L', 'PIC', '비행교관/교관정기심사', { instructing: true });
   defDuty('SL', 'OBS', '선임비행교관 — Jump Seat 임무');
