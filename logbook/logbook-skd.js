@@ -41,8 +41,9 @@
       const staWall = stdWall != null ? SKD.toTime(D.month, leg.date, leg.sta, stdWall) : null;
       if (stdWall == null) continue;
       const std = stdWall - offset * L.MIN, sta = staWall != null ? staWall - offset * L.MIN : null;
-      const flightNumber = /^\d+$/.test(leg.flight) ? 'OZ' + (+leg.flight) : String(leg.flight).toUpperCase().replace(/\s+/g, '');
       const logDate = L.dateIn(std, opts.tz || 'Asia/Seoul');
+      const pre = opts.airlineFor ? opts.airlineFor(logDate) : 'OZ';
+      const flightNumber = /^\d+$/.test(leg.flight) ? pre + (+leg.flight) : String(leg.flight).toUpperCase().replace(/\s+/g, '');
       const mine = leg.crew.find(c => c.emp === D.emp) || {};
       const role = roleFrom(mine.posn, mine.rank);
       const career = L.careerAt(opts.careers, logDate);

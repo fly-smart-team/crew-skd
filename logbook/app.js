@@ -6,11 +6,11 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '2026.12.01-4'; // sw.js의 VERSION과 같이 올리기
+  window.LOGBOOK_VERSION = '2026.12.01-5'; // sw.js의 VERSION과 같이 올리기
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
-    airline: 'KE', regPrefix: 'HL',
+    airline: 'KE', prevAirline: 'OZ', airlineSince: '2026-12-17', regPrefix: 'HL',
     carry: { asOf: '' }, airports: [], aircraft: [], careers: [], profile: {}, print: {}, savedFilters: [], checks: [], toTraining: [], updatedAt: 0
   };
   // [키, 이름, 이륙, 착륙, 그때 정할 역할(fn)] — CRZ·Observer는 이착륙 없이 역할도 바뀜
@@ -39,10 +39,20 @@
   const todayIn = tz => L.dateIn(Date.now(), tz);
   const utcDate = ms => { const d = new Date(ms); return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`; };
   const whenText = ms => { const d = new Date(ms); return `${pad2(d.getUTCMonth() + 1)}/${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}Z`; };
-  /** "731" → "KE731", "ke 731" → "KE731" */
-  const normFlight = v => {
+  /** 그 날짜의 편명 앞자리: airlineSince 전이면 prevAirline(예 OZ), 그날부터 airline(예 KE) */
+  const airlineFor = date => {
+    const st = S.settings;
+    return st.prevAirline && st.airlineSince && date && date < st.airlineSince ? st.prevAirline : (st.airline || '');
+  };
+  /** "731" → "KE731", "ke 731" → "KE731" (날짜에 맞는 항공사 코드) */
+  const normFlight = (v, date) => {
     const t = String(v || '').toUpperCase().replace(/\s+/g, '');
-    return /^\d{1,4}[A-Z]?$/.test(t) ? (S.settings.airline || '') + t : t;
+    const pre = airlineFor(date || todayIn(S.settings.tz)), st = S.settings;
+    if (/^\d{1,4}[A-Z]?$/.test(t)) return pre + t;
+    // 날짜를 바꿨을 때 미리 채운 앞자리(OZ↔KE)도 그 날짜에 맞게
+    const m = /^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$/.exec(t);
+    if (m && st.prevAirline && st.airlineSince && m[1] !== pre && (m[1] === st.prevAirline || m[1] === st.airline)) return pre + m[2];
+    return t;
   };
   /** "8399" → "HL8399", "hl-8399" → "HL8399" */
   const normReg = v => {
@@ -575,6 +585,8 @@
           <div class="field"><label for="cAsOf">기준일 (이날까지 포함된 숫자)</label><input id="cAsOf" type="date" value="${esc(c.asOf || '')}"></div>
         </div>
         <p class="help">기준일 다음 날부터의 앱 기록이 더해집니다. 출력할 때 첫 페이지의 "이전 페이지까지"에 들어갑니다.</p>
+        ${st.companySnap ? `<div class="actions"><button class="btn" id="cCompany">회사 누계(AFLIS ${esc(coDate(st.companySnap.asOf))})로 맞추기</button></div>
+        <p class="help">${c.basis === 'company' ? '지금 회사 누계 기준입니다. ' : ''}회사 Flight Log의 Flight Summary를 이월 누계로 쓰고 그 뒤 비행만 더합니다. 기장·부기장 등 나눔은 그 날까지의 기록으로 채웁니다.</p>` : ''}
       </div>
 
       <h2 id="syncSec">동기화 · 백업</h2>
@@ -626,6 +638,8 @@
         <div class="field"><label for="sIfr">IFR 시간 (ICAO 10번 칸)</label>${selectHtml('sIfr', [['block', '블록시간과 같게'], ['flight', '비행시간(OFF→ON)과 같게'], ['manual', '직접 입력']], st.ifrRule)}</div>
         <div class="field"><label for="sInst">실계기 (회사 I/T·FAA Actual)</label>${selectHtml('sInst', [['flight2', '비행시간 − 2분 (회사 로그북과 같음)'], ['flight', '비행시간(OFF→ON)과 같게'], ['block', '블록시간과 같게'], ['manual', '직접 입력']], st.instrumentRule)}</div>
         ${field('sAirline', 'FLIGHT ID 기본 앞자리 (항공사 코드)', st.airline, 'autocapitalize="characters" maxlength="3" placeholder="KE"')}
+        ${field('sPrevAirline', '이전 항공사 코드 (아래 날짜 전 비행)', st.prevAirline || '', 'autocapitalize="characters" maxlength="3" placeholder="OZ"')}
+        <div class="field"><label for="sAirlineSince">위 기본 앞자리를 쓰기 시작한 날</label><input type="date" id="sAirlineSince" value="${esc(st.airlineSince || '')}"></div>
         ${field('sRegPre', '등록부호 기본 앞자리', st.regPrefix, 'autocapitalize="characters" maxlength="3" placeholder="HL"')}
       </div></div>
 
@@ -694,6 +708,12 @@
       saveSettings({ carry: Object.assign({}, S.settings.carry, { [k]: v }) });
     }));
     $('cAsOf').addEventListener('change', ev => saveSettings({ carry: Object.assign({}, S.settings.carry, { asOf: ev.target.value }) }));
+    if ($('cCompany')) $('cCompany').addEventListener('click', async () => {
+      const snap = S.settings.companySnap;
+      if (!confirm(`이월 누계를 회사 누계로 바꿀까요?\n${coDate(snap.asOf)}까지: Total ${L.hmm(snap.total)} · CAP ${L.hmm(snap.pic)}\n그 날까지의 기록은 목록에 남지만 누계·출력에는 이 숫자로 들어갑니다.`)) return;
+      await saveSettings({ carry: companyCarry(snap) });
+      renderSettings(); toast('누계를 회사 기준으로 맞췄습니다.');
+    });
     // 규칙
     $('sType').addEventListener('change', ev => saveSettings({ defaultType: ev.target.value.trim().toUpperCase() }));
     $('sTz').addEventListener('change', ev => saveSettings({ tz: ev.target.value }));
@@ -702,6 +722,8 @@
     $('sIfr').addEventListener('change', ev => saveSettings({ ifrRule: ev.target.value }));
     $('sInst').addEventListener('change', ev => saveSettings({ instrumentRule: ev.target.value }));
     $('sAirline').addEventListener('change', ev => saveSettings({ airline: ev.target.value.trim().toUpperCase() }));
+    $('sPrevAirline').addEventListener('change', ev => saveSettings({ prevAirline: ev.target.value.trim().toUpperCase() }));
+    $('sAirlineSince').addEventListener('change', ev => saveSettings({ airlineSince: ev.target.value }));
     $('sRegPre').addEventListener('change', ev => saveSettings({ regPrefix: ev.target.value.trim().toUpperCase() }));
     // 기종
     $('addAc').addEventListener('click', async () => {
@@ -866,7 +888,7 @@
     const e = Object.assign({}, entry);
     if (!e.isSimulator) {
       if (!e.registration) e.registration = S.settings.regPrefix || '';
-      if (!e.flightNumber) e.flightNumber = S.settings.airline || '';
+      if (!e.flightNumber) e.flightNumber = airlineFor(e.logDate);
       if (!e.approachType && !e.approaches) { e.approaches = 1; e.approachType = 'ILS'; }
     }
     const hh = ms => (ms == null ? '' : L.zulu(ms));
@@ -898,7 +920,7 @@
   function newFlightDraft() {
     const last = live().filter(e => !e.isSimulator && !e.planned).sort((a, b) => b.createdAt - a.createdAt)[0];
     const e = L.newEntry({ aircraftType: (last && last.aircraftType) || '', registration: (last && last.registration) || S.settings.regPrefix || '',
-      flightNumber: S.settings.airline || '', logDate: todayIn(S.settings.tz), approaches: 1, approachType: 'ILS' });
+      flightNumber: airlineFor(todayIn(S.settings.tz)), logDate: todayIn(S.settings.tz), approaches: 1, approachType: 'ILS' });
     D = draftFrom(e, { isNew: true, role: null, hhmm: { out: '', off: '', on: '', in: '' }, lastReg: last ? { type: last.aircraftType, reg: last.registration } : null });
     if (!D.e.aircraftType) D.e.aircraftType = S.settings.defaultType;
     applyCareer(D.e.logDate);
@@ -1019,7 +1041,7 @@
     const t0 = resolveDraftTimes();
     const r = { schedOut: e.schedOut != null ? e.schedOut : t0.out != null ? t0.out : od, schedIn: e.schedIn != null ? e.schedIn : t0.in };
     const miss = [];
-    e.flightNumber = normFlight(e.flightNumber); e.registration = normReg(e.registration);
+    e.flightNumber = normFlight(e.flightNumber, e.logDate); e.registration = normReg(e.registration);
     if (!/\d/.test(e.flightNumber)) miss.push('편명');
     if (!e.origin || !e.destination) miss.push('출발·도착');
     if (r.schedOut == null) miss.push('날짜');
@@ -1055,7 +1077,7 @@
       <div class="mcdu" role="group" aria-label="OOOI 입력">
         <div class="m-title">AOC OOOI STATUS <span>UTC</span></div>
         <div class="m-grid">
-          ${box(flagged('flightID') ? 'flag' : '', 'FLIGHT ID', txt('flightNumber', (S.settings.airline || '') + '731'))}
+          ${box(flagged('flightID') ? 'flag' : '', 'FLIGHT ID', txt('flightNumber', airlineFor(todayIn(S.settings.tz)) + '731'))}
           ${box('', 'ORIG/DEST', `<span class="m-od">${apt('origin')}<b>/</b>${apt('destination')}</span><span class="m-sub"><span data-apt-name="origin"></span><span data-apt-name="destination"></span></span>`, true)}
           ${box('', 'A/C', txt('aircraftType', 'A321'))}
           ${box('', 'REG', txt('registration', (S.settings.regPrefix || '') + '8399'), true)}
@@ -1249,7 +1271,7 @@
     const e = D.e, now = Date.now();
     const probs = timeProblems();
     if (probs.length && !confirm('시각이 이상합니다:\n\n• ' + probs.join('\n• ') + '\n\n그래도 저장할까요?')) return;
-    if (!e.isSimulator) { e.flightNumber = normFlight(e.flightNumber); e.registration = normReg(e.registration); }
+    if (!e.isSimulator) { e.flightNumber = normFlight(e.flightNumber, e.logDate); e.registration = normReg(e.registration); }
     let target = e;
     if (D.isNew && !e.isSimulator) {
       const dup = live().find(x => x.id !== e.id && !x.isSimulator && x.logDate === e.logDate && x.flightNumber === e.flightNumber);
@@ -1460,6 +1482,24 @@
     }
   });
 
+  /**
+   * 회사 누계(AFLIS)를 이월 누계로: 회사가 주는 칸(총·기장·야간·계기·기종)은 회사 숫자,
+   * 나머지 나눔(PICUS·교대·Dual·착륙 등)은 그 날까지의 기록으로 채우고 부기장 = 총 − 나머지
+   */
+  function companyCarry(snap) {
+    const rec = L.totalsFull(S.entries, null, { through: snap.asOf }, ctx());
+    const c = {};
+    L.TOTAL_FIELDS.forEach(([k]) => { c[k] = rec[k] || 0; });
+    Object.assign(c, { total: snap.total, multiPilot: snap.total, ifr: snap.total, pic: snap.pic || 0, night: snap.night || 0, instrument: snap.instrument || 0,
+      typeName: snap.typeName || 'A320', typeTotal: snap.typeTotal || 0, typePic: snap.typePic || 0, asOf: snap.asOf });
+    c.sic = Math.max(0, c.total - c.pic - c.picus - c.relief - c.dual);
+    c.xc = Math.min(c.xc, c.total); c.instructor = Math.min(c.instructor, c.pic); c.examiner = Math.min(c.examiner, c.total);
+    // 회사 양식의 T/S 칸(이전 페이지까지)용: 그 날까지 기록의 T/S 합
+    c.airborne = S.entries.filter(e => !e.deleted && !e.planned && !e.isSimulator && L.fnOf(e) !== 'OBS' && e.logDate <= snap.asOf).reduce((a, e) => a + (e.flight || 0), 0);
+    c.basis = 'company';
+    return c;
+  }
+
   /** PDF 글자 → 줄 (pdf.js는 처음 쓸 때만 불러옴) */
   async function readPdfLines(file) {
     if (!window.pdfjsLib) await loadScript('vendor/pdfjs/pdf.min.js');
@@ -1502,7 +1542,7 @@
       r.same = ex ? Math.abs((ex.block || 0) - (r.block || 0)) <= 1 && Math.abs((ex.flight || 0) - (r.flight || 0)) <= 1
         && Math.abs((ex.night || 0) - (r.night || 0)) <= 1 && Math.abs((ex.instrument || 0) - (r.instrument || 0)) <= 1
         && (ex.takeoffs > 0) === !!r.takeoff && (ex.landings > 0) === !!r.landing && (ex.registration || '') === normReg(r.registration)
-        && (!r.fn || L.fnOf(ex) === r.fn) : false;
+        && (!r.fn || L.fnOf(ex) === r.fn) && ex.flightNumber === normFlight(r.flightNumber, r.logDate) : false;
       r.diff = ex && !r.same ? [
         Math.abs((ex.block || 0) - (r.block || 0)) > 1 ? `Block ${hm(ex.block)}→${hm(r.block)}` : '',
         Math.abs((ex.flight || 0) - (r.flight || 0)) > 1 ? `T/S ${hm(ex.flight)}→${hm(r.flight)}` : '',
@@ -1510,7 +1550,8 @@
         Math.abs((ex.instrument || 0) - (r.instrument || 0)) > 1 ? `I/T ${hm(ex.instrument)}→${hm(r.instrument)}` : '',
         (ex.takeoffs > 0) !== !!r.takeoff || (ex.landings > 0) !== !!r.landing ? 'T/O·L/D' : '',
         (ex.registration || '') !== normReg(r.registration) ? `HL ${ex.registration || '—'}→${normReg(r.registration)}` : '',
-        r.fn && L.fnOf(ex) !== r.fn ? `역할 ${L.fnOf(ex)}→${r.fn}` : ''
+        r.fn && L.fnOf(ex) !== r.fn ? `역할 ${L.fnOf(ex)}→${r.fn}` : '',
+        ex.flightNumber !== normFlight(r.flightNumber, r.logDate) ? `편명 ${ex.flightNumber}→${normFlight(r.flightNumber, r.logDate)}` : ''
       ].filter(Boolean).join(', ') : '';
     });
     const nDup = rows.filter(r => r.dup).length, nDiff = rows.filter(r => r.dup && !r.same).length;
@@ -1547,7 +1588,7 @@
           ${nDup ? ` 같은 날짜에 이미 있는 비행 <b>${nDup}줄</b>: ${nDiff ? `값이 다른 ${nDiff}줄은 <b>고치기</b>, ` : ''}같은 줄은 <b>건너뛰기</b>로 골라 두었습니다. 맨 앞 칸에서 고치기 · 건너뛰기 · 따로 추가를 바꿀 수 있습니다.` : ''}</p>
         ${CLS.edgeWarning ? '<p class="why">L/D 칸이 사진 가장자리에 걸려 있어 별표(*)를 놓쳤을 수 있습니다. T/O·L/D 체크를 확인해 주세요. 다음에는 표 전체가 들어오게 찍어 주세요.</p>' : ''}
         <p class="help" style="margin-bottom:6px">${compact ? (shown.length ? `아래 표에는 확인이 필요하거나 이미 있는 기록과 다른 줄 ${shown.length}줄만 나옵니다. 나머지는 그대로 넣습니다.` : '모든 줄을 그대로 넣습니다.') : '칸을 눌러 고칠 수 있습니다.'} 시각은 UTC(R/O·R/I = 회사 로그 그대로), 시간은 시:분.</p>
-        <div class="field" style="max-width:260px"><label for="clAirline">편명 앞자리 (숫자만 있는 편명에 붙임)</label><input id="clAirline" value="${esc(S.settings.airline || '')}" maxlength="3" autocapitalize="characters" placeholder="OZ / KE"></div>
+        <p class="help" style="margin:0">편명 앞자리: ${S.settings.prevAirline && S.settings.airlineSince ? `${esc(coDate(S.settings.airlineSince))} 전 <b>${esc(S.settings.prevAirline)}</b>, 그날부터 <b>${esc(S.settings.airline)}</b>` : `<b>${esc(S.settings.airline)}</b>`} (설정 › 계산 규칙에서 바꿈)</p>
       </div>
       ${showCodes ? `<div class="sec"><h3>Duty 코드 → 역할</h3>
         <p class="help" style="margin:0 0 6px">회사 로그의 Duty 칸 코드를 로그북 역할로 바꿉니다. 뜻은 FOM 13.17 Duty Code(두 글자 코드는 FCRM 6.3)를 따릅니다. 2F·3C처럼 앞의 숫자는 편성(2 Sets·3 Pilots)입니다. <b>자동</b>은 날짜가 가장 가까운 기장·부기장 비행을 따릅니다. 고른 값은 다음에도 씁니다.</p>
@@ -1561,7 +1602,12 @@
         <p class="help" style="margin:0">요약 › 회사 로그 형식의 Flight Summary는 이 값에 ${esc(coDate(summary.asOf))} 뒤의 비행을 더해 보여 줍니다.${CLS.pdf && Math.abs(sumBlock - summary.total) > 60 ? ` 회사는 교대·편승 등을 다르게 세므로 표의 블록 합계(${hm(sumBlock)})와 다릅니다. 로그북 누계(ICAO·FAA)는 기록 합계를 씁니다.` : ''}</p>
         ${fillProfile ? `<label style="display:inline-flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="clProfile" checked style="width:20px;height:20px;min-height:0"> 비어 있는 조종사 정보 채우기 (${esc(hdr.name)} · ${esc(hdr.empNo)} · ${esc(hdr.nationality)})</label>` : ''}
       </div>` : ''}
-      ${zeroCarry ? `<div class="sec"><h3>이월 누계</h3>
+      ${snap ? `<div class="sec"><h3>로그북 누계 기준</h3>
+        <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="clBasis" checked style="width:20px;height:20px;min-height:0;flex:none;margin-top:2px">
+          <span><b>회사 누계에 맞추기</b> — ${esc(coDate(summary.asOf))}까지는 회사 숫자(Total ${hm(summary.total)} · CAP ${hm(summary.pic)} · Night ${hm(summary.night)} · Instrument ${hm(summary.instrument)})를 이월 누계로 쓰고, 그 뒤 비행만 기록으로 더합니다.
+          그 날까지의 기록은 목록·검색에 남지만 누계와 출력에는 이월 누계로 들어갑니다.</span></label>
+      </div>` : ''}
+      ${zeroCarry ? `<div class="sec" id="clZeroSec"${snap ? ' hidden' : ''}><h3>이월 누계</h3>
         <p style="margin:0 0 6px">PDF에 첫 비행(${esc(coDate(first))})부터 모두 들어 있으므로 이월 누계는 <b>0</b>(${esc(coDate(carry.asOf))}까지)이면 됩니다.</p>
         <label style="display:inline-flex;gap:8px;align-items:center"><input type="checkbox" id="clCarry" checked style="width:20px;height:20px;min-height:0"> 이월 누계를 0으로 맞추기${S.settings.carry && S.settings.carry.total ? ` (지금: ${hm(S.settings.carry.total)}, ${esc(S.settings.carry.asOf || '')}까지)` : ''}</label>
       </div>` : ''}
@@ -1607,10 +1653,9 @@
   /** 검토 표에서 고친 값 반영 */
   function readCompanyRow(i) {
     const r = Object.assign({}, CLS.rows[i]);
-    const pre = ($('clAirline').value || '').trim().toUpperCase();
+    const pre = airlineFor(r.logDate);
     if (!document.querySelector(`[data-cl="${i}"][data-k="act"]`)) {
-      const sameNow = r.same || (r.dup && r.diff && r.diff.startsWith('역할') && !r.diff.includes(','));
-      r.act = r.dup ? (sameNow && L.fnOf(r.dup) === r.fn ? 'skip' : 'update') : 'add';
+      r.act = r.dup ? (r.same && L.fnOf(r.dup) === r.fn ? 'skip' : 'update') : 'add';
       if (r.act === 'skip') return null;
       r.flightNumber = /^\d/.test(r.flightNumber) ? pre + r.flightNumber : r.flightNumber;
       r.registration = normReg(r.registration);
@@ -1651,7 +1696,7 @@
     const opts = calcOpts({ airline: S.settings.airline });
     let nUpd = 0;
     const list = picked.map(r => {
-      const e = CL.rowToEntry(r, opts);
+      const e = CL.rowToEntry(r, Object.assign({}, opts, { airline: airlineFor(r.logDate) }));
       const base = r.act === 'update' ? r.dup : r.act === 'add' && !r.dup ? r.plan : null;
       if (base) {
         // 이 기기에만 있는 정보(함께 탄 사람, 접근, 메모, 사진, 편명 표기)는 그대로 두고 시각·시간만 회사 로그 값으로
@@ -1659,7 +1704,7 @@
           remarks: base.remarks, hasPhoto: base.hasPhoto });
         if (!base.planned) {
           Object.assign(e, { approaches: base.approaches, approachType: base.approachType, holding: base.holding, examining: base.examining,
-            flightNumber: base.flightNumber || e.flightNumber, aircraftType: base.aircraftType || e.aircraftType, off: base.off, on: base.on });
+            flightNumber: base.source === 'companylog' ? e.flightNumber : base.flightNumber || e.flightNumber, aircraftType: base.aircraftType || e.aircraftType, off: base.off, on: base.on });
           if (base.source !== 'companylog' && base.fn && base.fn !== 'PIC' && base.fn !== 'SIC') e.fn = base.fn; // 직접 고른 CRZ·PICUS 같은 역할 유지
           nUpd++;
         }
@@ -1673,7 +1718,8 @@
     const newTr = (CLS.training || []).map((_, i) => readX('data-tr', i)).filter(x => x && /^\d{4}-\d\d-\d\d$/.test(x.date)).map(x => ({ id: nid(), date: x.date, course: x.course || 'T/O & L/D', note: x.note }));
     await DB.putEntries(list);
     for (const e of list) { const i = S.entries.findIndex(x => x.id === e.id); if (i >= 0) S.entries[i] = e; else S.entries.push(e); }
-    const carryOn = $('clCarry') && $('clCarry').checked && CLS.carry;
+    const basisOn = $('clBasis') && $('clBasis').checked;
+    const carryOn = !basisOn && $('clCarry') && $('clCarry').checked && CLS.carry && !($('clZeroSec') && $('clZeroSec').hidden);
     const patch = {};
     if (carryOn) patch.carry = CLS.pdf && !(CLS.carry.total > 0) ? { asOf: CLS.carry.asOf } : Object.assign({}, S.settings.carry, CLS.carry);
     if (document.querySelector('[data-duty]')) patch.dutyMap = dutyMap;
@@ -1694,13 +1740,15 @@
     }
     if (newCk.length) patch.checks = (S.settings.checks || []).concat(newCk);
     if (newTr.length) patch.toTraining = (S.settings.toTraining || []).concat(newTr);
+    if (basisOn && patch.companySnap) patch.carry = companyCarry(patch.companySnap);
+    else if (basisOn && S.settings.companySnap) patch.carry = companyCarry(S.settings.companySnap);
     if (Object.keys(patch).length) await saveSettings(patch);
     $('clDlg').close();
     LV.tab = 'rec'; saveLV();
     render(true);
     const nAdd = list.length - nUpd;
     toast(['회사 로그에서', nAdd ? `${nAdd}건 추가` : '', nUpd ? `${nUpd}건 고침` : '', !list.length ? '바뀐 기록 없음' : '',
-      newCk.length + newTr.length ? `Check·훈련 ${newCk.length + newTr.length}건` : '', carryOn ? '이월 누계 맞춤' : ''].filter(Boolean).join(' · '), 6000);
+      newCk.length + newTr.length ? `Check·훈련 ${newCk.length + newTr.length}건` : '', basisOn ? '누계를 회사 기준으로 맞춤' : carryOn ? '이월 누계 맞춤' : ''].filter(Boolean).join(' · '), 6000);
     markDirty();
   });
 
@@ -1724,7 +1772,7 @@
       const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
       const r = LS.importRoster(rows, { airports, existing: S.entries, careers: S.settings.careers, tz: S.settings.tz,
-        schedTz: S.settings.schedTz, defaultType: S.settings.defaultType, aircraft: S.settings.aircraft });
+        schedTz: S.settings.schedTz, defaultType: S.settings.defaultType, aircraft: S.settings.aircraft, airlineFor });
       const D0 = { emp: r.emp, me: r.me, month: r.month || '' };
       busy(false);
       const pf = S.settings.profile || {};
