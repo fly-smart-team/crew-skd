@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.0'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.1'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -556,8 +556,11 @@
           ${field('pEmployer', '소속', pf.employer)}
           ${field('pEmpNo', '사번', pf.empNo)}
           ${field('pNation', '국적', pf.nationality, 'placeholder="KOR"')}
+          ${field('sAirline', '호출부호 (항공사 코드)', st.airline, 'autocapitalize="characters" maxlength="3" placeholder="KE"')}
+          ${field('sPrevAirline', '이전 호출부호 (아래 날짜 전 비행)', st.prevAirline || '', 'autocapitalize="characters" maxlength="3" placeholder="OZ"')}
+          <div class="field"><label for="sAirlineSince">호출부호를 바꾼 날</label><input type="date" id="sAirlineSince" value="${esc(st.airlineSince || '')}"></div>
         </div>
-        <p class="help">출력물 머리말에 들어갑니다. 이 기기와 구글 드라이브 파일에만 저장됩니다.</p>
+        <p class="help">출력물 머리말에 들어갑니다. 호출부호는 비행 입력의 FLIGHT ID 앞자리 기본값입니다 (바꾼 날 전 비행은 이전 호출부호). 이 기기와 동기화한 곳에만 저장됩니다.</p>
       </div>
 
       <h2>경력 단계</h2>
@@ -639,9 +642,6 @@
         <div class="field"><label for="sIfr">IFR 시간 (ICAO 10번 칸)</label>${selectHtml('sIfr', [['block', '블록시간과 같게'], ['flight', '비행시간(OFF→ON)과 같게'], ['manual', '직접 입력']], st.ifrRule)}</div>
         <div class="field"><label for="sInst">실계기 (회사 I/T·FAA Actual)</label>${selectHtml('sInst', [['flight2', '비행시간 − 2분 (회사 로그북과 같음)'], ['flight', '비행시간(OFF→ON)과 같게'], ['block', '블록시간과 같게'], ['manual', '직접 입력']], st.instrumentRule)}</div>
         <div class="field"><label for="sShowFaa">요약의 FAA 최근 비행 요건 (야간 90일 · 계기 6개월)</label>${selectHtml('sShowFaa', [['0', '숨기기'], ['1', '보이기']], st.showFaa ? '1' : '0')}</div>
-        ${field('sAirline', 'FLIGHT ID 기본 앞자리 (항공사 코드)', st.airline, 'autocapitalize="characters" maxlength="3" placeholder="KE"')}
-        ${field('sPrevAirline', '이전 항공사 코드 (아래 날짜 전 비행)', st.prevAirline || '', 'autocapitalize="characters" maxlength="3" placeholder="OZ"')}
-        <div class="field"><label for="sAirlineSince">위 기본 앞자리를 쓰기 시작한 날</label><input type="date" id="sAirlineSince" value="${esc(st.airlineSince || '')}"></div>
         ${field('sRegPre', '등록부호 기본 앞자리', st.regPrefix, 'autocapitalize="characters" maxlength="3" placeholder="HL"')}
       </div></div>
 
@@ -1051,7 +1051,7 @@
     const t0 = resolveDraftTimes();
     const r = { schedOut: e.schedOut != null ? e.schedOut : t0.out != null ? t0.out : od, schedIn: e.schedIn != null ? e.schedIn : t0.in };
     const miss = [];
-    e.flightNumber = normFlight(e.flightNumber, e.logDate); e.registration = normReg(e.registration);
+    e.flightNumber = D.codeTouched ? e.flightNumber : normFlight(e.flightNumber, e.logDate); e.registration = normReg(e.registration);
     if (!/\d/.test(e.flightNumber)) miss.push('편명');
     if (!e.origin || !e.destination) miss.push('출발·도착');
     if (r.schedOut == null) miss.push('날짜');
@@ -1087,7 +1087,7 @@
       <div class="mcdu" role="group" aria-label="OOOI 입력">
         <div class="m-title">AOC OOOI STATUS <span>UTC</span></div>
         <div class="m-grid">
-          ${box(flagged('flightID') ? 'flag' : '', 'FLIGHT ID', txt('flightNumber', airlineFor(todayIn(S.settings.tz)) + '731'))}
+          ${box(flagged('flightID') ? 'flag' : '', 'FLIGHT ID', flightIdInputs(e))}
           ${box('', 'ORIG/DEST', `<span class="m-od">${apt('origin')}<b>/</b>${apt('destination')}</span><span class="m-sub"><span data-apt-name="origin"></span><span data-apt-name="destination"></span></span>`, true)}
           ${box('', 'A/C', txt('aircraftType', 'A321'))}
           ${box('', 'REG', txt('registration', (S.settings.regPrefix || '') + '8399'), true)}
@@ -1152,8 +1152,31 @@
       ${D.isNew ? '' : '<div class="actions"><button class="btn danger" id="edDelete">이 기록 삭제</button></div>'}`;
   }
 
+  /** "OZ731" → ['OZ', '731'], "731" → ['', '731'] */
+  const splitFlightId = f => {
+    const t = String(f || '').toUpperCase().replace(/\s+/g, '');
+    const m = /^([A-Z]{3}|[A-Z0-9]{2})(\d{1,4}[A-Z]?)$/.exec(t) || /^([A-Z]{2,3})(\d{0,4}[A-Z]?)$/.exec(t);
+    return m && !/^\d+$/.test(m[1]) ? [m[1], m[2]] : ['', t];
+  };
+  function flightIdInputs(e) {
+    const [code, num] = splitFlightId(e.flightNumber);
+    return `<span class="m-fid"><input class="m-in m-code" id="fnCode" value="${esc(code || airlineFor(e.logDate || todayIn(S.settings.tz)))}" maxlength="3" placeholder="KE" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="호출부호 (항공사 코드)">`
+      + `<input class="m-in m-num" id="fnNum" value="${esc(num)}" maxlength="6" placeholder="731" inputmode="numeric" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="편명 숫자"></span>`;
+  }
+
   function bindEditor() {
     const body = $('edBody'), e = D.e;
+    const fc = $('fnCode'), fnum = $('fnNum');
+    const setFlightId = () => { e.flightNumber = (fc.value.trim() + fnum.value.trim()).toUpperCase().replace(/\s+/g, ''); refreshComputed(); };
+    if (fc && fnum) {
+      fc.addEventListener('input', () => { D.codeTouched = true; setFlightId(); });
+      fnum.addEventListener('input', () => {
+        // 편명 칸에 "OZ731"처럼 통째로 넣으면 호출부호 칸으로 나눔
+        const [c, n] = splitFlightId(fnum.value);
+        if (c) { fc.value = c; fnum.value = n; D.codeTouched = true; }
+        setFlightId();
+      });
+    }
     body.querySelectorAll('[data-f]').forEach(el => el.addEventListener('input', () => {
       const f = el.dataset.f;
       e[f] = ['flightNumber', 'aircraftType', 'registration', 'irregular'].includes(f) && !e.isSimulator ? el.value.toUpperCase().trim() : el.value;
@@ -1188,7 +1211,12 @@
     });
     body.querySelectorAll('[data-chk]').forEach(el => el.addEventListener('change', () => { e[el.dataset.chk] = el.checked; recalcDraft(); refreshComputed(); }));
     const od = $('outDate');
-    if (od) od.addEventListener('change', () => { D.outDate = od.value; recalcDraft(); refreshComputed(); });
+    if (od) od.addEventListener('change', () => {
+      D.outDate = od.value; recalcDraft();
+      // 호출부호를 직접 고치지 않았으면 날짜에 맞게 (예 12/17 전 OZ, 그날부터 KE)
+      if (fc && !D.codeTouched) { const c = airlineFor(e.logDate || od.value); if (fc.value !== c) { fc.value = c; e.flightNumber = (c + fnum.value.trim()).toUpperCase(); } }
+      refreshComputed();
+    });
     body.querySelectorAll('[data-role]').forEach(b => b.addEventListener('click', () => {
       D.role = b.dataset.role;
       const r = ROLES.find(x => x[0] === D.role);
@@ -1287,7 +1315,7 @@
     const e = D.e, now = Date.now();
     const probs = timeProblems();
     if (probs.length && !confirm('시각이 이상합니다:\n\n• ' + probs.join('\n• ') + '\n\n그래도 저장할까요?')) return;
-    if (!e.isSimulator) { e.flightNumber = normFlight(e.flightNumber, e.logDate); e.registration = normReg(e.registration); }
+    if (!e.isSimulator) { e.flightNumber = D.codeTouched ? e.flightNumber.toUpperCase() : normFlight(e.flightNumber, e.logDate); e.registration = normReg(e.registration); } // 직접 고른 호출부호는 그대로
     let target = e;
     if (D.isNew && !e.isSimulator) {
       const dup = live().find(x => x.id !== e.id && !x.isSimulator && x.logDate === e.logDate && x.flightNumber === e.flightNumber);
