@@ -34,8 +34,19 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
-.wrap{max-width:900px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) max(4vw,16px) 24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:900px;margin:0 auto;padding:12px max(4vw,16px) 24px}
+/* 앱 화면: 머리글과 아래 탭은 제자리, 가운데 기록만 스크롤 (iPad에서 position:fixed 탭이 떠다니던 문제) */
+@media screen{
+  html,body{height:100%}
+  body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;padding-bottom:0}
+  .apphead{flex:none;background:var(--bg);border-bottom:1px solid var(--line);padding:calc(6px + env(safe-area-inset-top)) max(4vw,16px) 8px}
+  .apphead .top{max-width:calc(900px - 2 * max(4vw,16px));margin:0 auto}
+  .scroller{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain}
+  .tabs{position:static;flex:none}
+  .board .row{content-visibility:auto;contain-intrinsic-size:auto 66px}
+  #view-log .month{position:sticky;top:0;z-index:2;background:var(--bg)}
+}
 h1{font-size:clamp(24px,5vw,32px);line-height:1.1;margin:6px 0 2px}
 h2{font-size:18px;margin:26px 0 10px}
 .mono,.t{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
@@ -230,7 +241,9 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .co-page{min-width:0}
 @page{size:A4 landscape;margin:8mm}
 @media print{
-  body{background:#fff;padding:0}
+  body{background:#fff;padding:0;display:block;height:auto;overflow:visible}
+  .apphead{display:none!important}
+  .scroller{overflow:visible;height:auto}
   .wrap{max-width:none;padding:0}
   .top,.tabs,.banner,.no-print,#view-log,#view-sum,#view-set,.toast,.busy,dialog{display:none!important}
   #view-print{display:block!important}
@@ -241,13 +254,16 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 </style>
 </head>
 <body>
-<div class="wrap">
+<header class="apphead">
   <div class="top">
     <h1 id="title">로그북</h1>
     <div class="sync"><span class="dot" id="syncDot"></span><span id="syncText">이 기기에 저장됨</span>
       <button class="btn sm" id="syncBtn">구글 드라이브 연결</button>
-      <button class="btn sm" id="reloadBtn" aria-label="새로 고침">↻ v1.1</button></div>
+      <button class="btn sm" id="reloadBtn" aria-label="새로 고침">↻ v1.2</button></div>
   </div>
+</header>
+<main class="scroller" id="scroller">
+<div class="wrap">
 
   <div class="banner" id="installHint" hidden>
     <span id="installText"></span>
@@ -283,6 +299,7 @@ table.co td.co-empty{color:var(--mute);text-align:center}
   <!-- 설정 -->
   <section id="view-set" hidden></section>
 </div>
+</main>
 
 <nav class="tabs" aria-label="화면">
   <button data-view="log" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg>로그북</button>

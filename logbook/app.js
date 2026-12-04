@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.1'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.2'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -325,7 +325,7 @@
   });
   $('board').addEventListener('pointermove', ev => { if (lp && Math.hypot(ev.clientX - lp.x, ev.clientY - lp.y) > 10) lpCancel(); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => $('board').addEventListener(t, lpCancel));
-  window.addEventListener('scroll', lpCancel, { passive: true });
+  $('scroller').addEventListener('scroll', lpCancel, { passive: true });
   $('board').addEventListener('contextmenu', ev => { if (ev.target.closest('.row')) ev.preventDefault(); });
 
   $('board').addEventListener('click', ev => {
@@ -867,7 +867,7 @@
     document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'));
     $('title').textContent = { log: '로그북', sum: '요약', print: '출력', set: '설정' }[view];
     render(true);
-    window.scrollTo(0, 0);
+    $('scroller').scrollTop = 0;
   }
   document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
   document.addEventListener('focusout', () => setTimeout(() => {
