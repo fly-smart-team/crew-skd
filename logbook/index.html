@@ -54,7 +54,7 @@ h2{font-size:18px;margin:26px 0 10px}
 .sync{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
 .dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
-.btn{font:inherit;font-weight:600;border:0;border-radius:10px;min-height:44px;padding:0 16px;cursor:pointer;background:var(--chip);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;white-space:nowrap}
+.btn{-webkit-user-select:none;user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;font:inherit;font-weight:600;border:0;border-radius:10px;min-height:44px;padding:0 16px;cursor:pointer;background:var(--chip);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;white-space:nowrap}
 .btn.pri{background:var(--acc);color:var(--acc-ink)}
 .btn.sm{min-height:36px;padding:0 12px;font-size:14px}
 .btn.danger{color:var(--bad)}
@@ -145,7 +145,10 @@ textarea{padding:8px 10px;min-height:70px;resize:vertical}
 dialog{border:0;padding:0;background:var(--bg);color:var(--ink);width:100%;max-width:760px;max-height:100dvh;height:100dvh;margin:0 auto}
 @media(min-width:800px){dialog{height:auto;max-height:92dvh;margin:4dvh auto;border-radius:16px;border:1px solid var(--line)}}
 dialog::backdrop{background:rgba(3,10,22,.6)}
-.ed-head{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 14px 8px;z-index:2}
+/* 창 머리줄(취소·저장)은 스크롤 밖에 두고 내용만 스크롤 — iPad Safari에서 sticky 머리줄의 버튼이 눌리지 않던 문제 */
+dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+dialog > :not(.ed-head){flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.ed-head{position:static;flex:none;background:var(--card);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 14px 8px;z-index:2}
 .ed-head b{font-size:17px}
 .ed-body{padding:4px 16px 40px}
 .sec{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:14px 0}
@@ -259,7 +262,7 @@ table.co td.co-empty{color:var(--mute);text-align:center}
     <h1 id="title">로그북</h1>
     <div class="sync"><span class="dot" id="syncDot"></span><span id="syncText">이 기기에 저장됨</span>
       <button class="btn sm" id="syncBtn">구글 드라이브 연결</button>
-      <button class="btn sm" id="reloadBtn" aria-label="새로 고침">↻ v1.2</button></div>
+      <button class="btn sm" id="reloadBtn" aria-label="새로 고침">↻ v1.3</button></div>
   </div>
 </header>
 <main class="scroller" id="scroller">
