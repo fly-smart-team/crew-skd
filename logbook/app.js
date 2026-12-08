@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.3'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.4'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -791,8 +791,11 @@
       <div class="sec no-print">
         <div class="form">
           <div class="field"><label for="prFmt">양식</label>${selectHtml('prFmt', fmtOpts, po.format)}</div>
-          <div class="field"><label for="prFrom">시작일 (비우면 처음부터)</label><input type="date" id="prFrom" value="${esc(po.from)}"></div>
-          <div class="field"><label for="prTo">종료일 (비우면 오늘까지)</label><input type="date" id="prTo" value="${esc(po.through)}"></div>
+          <div class="field"><label for="prPeriod">기간</label>${selectHtml('prPeriod', [['month', '월별'], ['year', '연도별'], ['all', '전체'], ['custom', '직접 지정']], PV.period)}</div>
+          <div class="field"${PV.period === 'month' ? '' : ' hidden'}><label for="prMonth">월 (최근 순)</label>${selectHtml('prMonth', printMonths(), PV.month)}</div>
+          <div class="field"${PV.period === 'year' ? '' : ' hidden'}><label for="prYear">연도 (최근 순)</label>${selectHtml('prYear', printYears(), PV.year)}</div>
+          <div class="field"${PV.period === 'custom' ? '' : ' hidden'}><label for="prFrom">시작일 (비우면 처음부터)</label><input type="date" id="prFrom" value="${esc(po.from)}"></div>
+          <div class="field"${PV.period === 'custom' ? '' : ' hidden'}><label for="prTo">종료일 (비우면 오늘까지)</label><input type="date" id="prTo" value="${esc(po.through)}"></div>
           <div class="field"><label for="prRows">페이지당 줄 수</label>${selectHtml('prRows', [['10', '10'], ['12', '12'], ['15', '15'], ['18', '18'], ['20', '20']], String(po.rowsPerPage))}</div>
           ${st.carry && st.carry.basis === 'company' ? `<div class="field"><label for="prBasis">${esc(coDate(st.carry.asOf))}까지의 비행</label>${selectHtml('prBasis', [['records', '한 줄씩 모두 출력 (합계 = 기록 합계)'], ['company', '회사 누계 한 줄로 (합계 = 회사 누계)']], po.basis || 'records')}</div>` : ''}
         </div>
@@ -806,6 +809,9 @@
       <div id="prPages" class="print-area"></div>`;
     const save = patch => saveSettings({ print: Object.assign({}, S.settings.print, patch) }).then(drawPrint);
     $('prFmt').addEventListener('change', ev => save({ format: ev.target.value }));
+    $('prPeriod').addEventListener('change', ev => { PV.period = ev.target.value; renderPrint(); });
+    $('prMonth').addEventListener('change', ev => { PV.month = ev.target.value; drawPrint(); });
+    $('prYear').addEventListener('change', ev => { PV.year = ev.target.value; drawPrint(); });
     $('prFrom').addEventListener('change', ev => save({ from: ev.target.value }));
     $('prTo').addEventListener('change', ev => save({ through: ev.target.value }));
     $('prRows').addEventListener('change', ev => save({ rowsPerPage: +ev.target.value }));
@@ -813,9 +819,41 @@
     $('prPrint').addEventListener('click', () => { drawPrint(); window.print(); });
     $('prCsv').addEventListener('click', () => {
       const p = currentPrintOpts();
-      downloadFile(L.formatCSV(S.entries, p), `logbook-${p.format}-${todayIn(st.tz)}.csv`, 'text/csv');
+      const tag = PV.period === 'month' ? PV.month : PV.period === 'year' ? PV.year : PV.period === 'all' ? 'all' : todayIn(st.tz);
+      downloadFile(L.formatCSV(S.entries, p), `logbook-${p.format}-${tag}.csv`, 'text/csv');
     });
     drawPrint();
+  }
+
+  /** 출력 기간 (이 화면에서만 기억: 처음 열면 이번 달) */
+  const PV = { period: 'month', month: '', year: '' };
+  const printed = () => S.entries.filter(e => !e.deleted && !e.planned);
+  /** 기록이 있는 달 + 이번 달, 최근 순 [['2026-12', '2026년 12월 · 12편'] …] */
+  function printMonths() {
+    const cnt = new Map();
+    for (const e of printed()) { const k = (e.logDate || '').slice(0, 7); if (k) cnt.set(k, (cnt.get(k) || 0) + 1); }
+    const now = todayIn(S.settings.tz).slice(0, 7);
+    if (!cnt.has(now)) cnt.set(now, 0);
+    if (!PV.month || !cnt.has(PV.month)) PV.month = now;
+    return [...cnt].sort((a, b) => b[0].localeCompare(a[0])).map(([k, n]) => [k, `${k.slice(0, 4)}년 ${+k.slice(5)}월 · ${n}편`]);
+  }
+  function printYears() {
+    const cnt = new Map();
+    for (const e of printed()) { const k = (e.logDate || '').slice(0, 4); if (k) cnt.set(k, (cnt.get(k) || 0) + 1); }
+    const now = todayIn(S.settings.tz).slice(0, 4);
+    if (!cnt.has(now)) cnt.set(now, 0);
+    if (!PV.year || !cnt.has(PV.year)) PV.year = now;
+    return [...cnt].sort((a, b) => b[0].localeCompare(a[0])).map(([k, n]) => [k, `${k}년 · ${n}편`]);
+  }
+  /** 고른 기간 → [시작일, 종료일] */
+  function printRange(po) {
+    if (PV.period === 'month') {
+      const m = PV.month || todayIn(S.settings.tz).slice(0, 7), last = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate();
+      return [m + '-01', `${m}-${pad2(last)}`];
+    }
+    if (PV.period === 'year') { const y = PV.year || todayIn(S.settings.tz).slice(0, 4); return [y + '-01-01', y + '-12-31']; }
+    if (PV.period === 'all') return [null, null];
+    return [po.from || null, po.through || null];
   }
 
   function currentPrintOpts() {
@@ -823,7 +861,8 @@
     // 회사 누계 기준이어도 출력은 기본으로 모든 비행을 한 줄씩 (그 경우 합계는 기록 합계)
     const c = S.settings.carry || {};
     const carry = c.basis === 'company' && (po.basis || 'records') === 'records' ? null : c;
-    return { format: po.format, rowsPerPage: po.rowsPerPage, from: po.from || null, through: po.through || null,
+    const [from, through] = printRange(po);
+    return { format: po.format, rowsPerPage: po.rowsPerPage, from, through,
       carry, airports, aircraft: S.settings.aircraft, basis: c.basis === 'company' ? po.basis || 'records' : null };
   }
 
@@ -853,7 +892,7 @@
         <footer><span>I certify that the entries in this log are true. / 위 기록이 사실임을 확인합니다.</span><span>Signature / 서명 ____________________</span></footer>
       </section>`).join('');
     if (opts.format === 'company') {
-      const d = companyData(opts.through || null);
+      const today = todayIn(S.settings.tz), d = companyData(opts.through && opts.through < today ? opts.through : null);
       $('prPages').insertAdjacentHTML('afterbegin', `<section class="lb-page co-page"><header><b>FLIGHT LOG</b><span>${esc(d.name)}</span><span>${esc(coDate(d.end))}</span></header>${companySheetHtml(d, true)}</section>`);
       $('prInfo').textContent += ' · 첫 페이지: Flight Summary · 90일 기록 · Check · 훈련';
     }
