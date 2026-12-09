@@ -142,7 +142,7 @@ iPad Safari에서 열어 **홈 화면에 추가**해 쓰는 웹앱(PWA)이라 �
 |---|---|---|
 | ICAO / EASA (AMC1 FCL.050) | 1 날짜 · 2 출발 · 3 도착 · 4 항공기 · 5 1인 조종 SE/ME · 6 다인 조종 · 7 총 시간 · 8 기장 이름 · 9 주/야간 착륙 · 10 야간/IFR · 11 PIC/Co-pilot/Dual/Instructor · 12 FSTD · 13 비고 | 시각 UTC, 시:분, 일/월/연 |
 | FAA (14 CFR 61.51) | 날짜 · 기종/등록 · 출발/도착 · 비고 · 계기 접근 · 주/야간 착륙 · 종류·등급 · 다발 · 터빈 · 야외 · 야간 · 실계기/모의계기 · FFS/FTD · Dual · PIC · SIC · 교관 · 총 시간 | 10진수 시간 |
-| 회사 Flight Log | 첫 페이지: 머리말(Name·Empno·A/C·Duty·Nationality) · Flight Summary · Record Recent 90 days · Recent Checks(1년) · T/O & L/D 훈련, 그다음 회사 로그북 칸 그대로 | 시:분 |
+| 회사 Flight Log | 회사 AFLIS 출력물과 같은 **A4 세로** 문서: 머리말(항공사 · Flight Log · 쪽 n/N, Name · Empno · A/C · Duty · Nationality) · Flight Summary(이번 달 · Deadhead 포함) · Recent 90 days · Flight Log 표(편명 숫자, HL 숫자, IATA 구간, Duty 코드) · Recent Checks · T/O & L/D Training · AFLIS 기준일. 줄 높이는 회사 출력물에 맞춘 mm 값이고, 쪽이 넘어가면 머리말과 표 머리를 다시 찍습니다 | 시:분 |
 
 - 페이지마다 **이 페이지 합계 / 이전 페이지까지 / 누계**와 서명란이 들어갑니다. 첫 페이지의 "이전 페이지까지"는 이월 누계 + 출력 시작일 이전 기록입니다.
 - PICUS는 ICAO 양식에서 PIC 칸(비고에 PICUS), FAA 양식에서 SIC 칸에 들어갑니다. 교관 시간은 PIC 시간과 함께 Instructor 칸에도 들어갑니다.

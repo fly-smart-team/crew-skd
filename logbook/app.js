@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.6'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.7'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -906,8 +906,113 @@
       carry, airports, aircraft: S.settings.aircraft, basis: c.basis === 'company' ? po.basis || 'records' : null };
   }
 
+  /** 인쇄 용지 방향: 회사 형식은 A4 세로(회사 AFLIS 출력과 같게), 나머지는 A4 가로 */
+  function setPageSize(portrait) {
+    let st = document.getElementById('pageStyle');
+    if (!st) { st = document.createElement('style'); st.id = 'pageStyle'; document.head.appendChild(st); }
+    st.textContent = portrait ? '@page{size:A4 portrait;margin:0}' : '@page{size:A4 landscape;margin:8mm}';
+  }
+
+  /**
+   * 회사 Flight Log — 회사(AFLIS) 출력물과 같은 모양: A4 세로, 첫 장에 머리말 · Flight Summary · 90일 기록,
+   * 이어서 Flight Log 줄(쪽이 넘어가면 머리말을 다시 찍고 표 머리를 반복), 끝에 Check · 훈련 · AFLIS 기준일.
+   * 줄 높이·글자 크기를 mm로 고정해 두고 그 높이로 쪽을 나눔
+   */
+  function drawCompanyDoc(opts) {
+    const st = S.settings, today = todayIn(st.tz);
+    const end = opts.through && opts.through < today ? opts.through : today;
+    const d = companyData(end === today ? null : end), sm = d.sum, rc = d.rec;
+    const h = L.hmm, hr = v => (v ? h(v) : '0:0') + ' hr';
+    const iata = c => { const a = airports.get(c); return a && a.iata ? a.iata : (c || ''); };
+    const stamp = ms => { if (ms == null) return ''; const t = new Date(ms); return `${pad2(t.getUTCMonth() + 1)}/${pad2(t.getUTCDate())} ${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`; };
+    const dutyOf = e => {
+      if (e.duty) return e.duty;
+      const f = L.fnOf(e);
+      return f === 'PIC' ? (L.instructingOf(e) ? 'L' : 'C') : f === 'SIC' ? 'F' : f === 'PICUS' ? 'R' : f === 'RELIEF' ? 'D' : f === 'DUAL' ? 'T' : f === 'OBS' ? 'O' : '';
+    };
+    const rows = S.entries.filter(e => !e.deleted && !e.planned && !e.isSimulator && (!opts.from || e.logDate >= opts.from) && (!opts.through || e.logDate <= opts.through))
+      .sort((a, b) => a.logDate.localeCompare(b.logDate) || (a.out || 0) - (b.out || 0))
+      .map(e => [coDate(e.logDate), e.aircraftType || '', String(e.registration || '').replace(/^HL/i, ''), String(e.flightNumber || '').replace(/^[A-Z]{2,3}(?=\d)|^[A-Z]\d(?=\d)|^\d[A-Z](?=\d)/, ''),
+        `${iata(e.origin)}-${iata(e.destination)}`, e.irregular || '', dutyOf(e), stamp(e.out), stamp(e.in), h(e.block || 0), h(e.flight || 0), h(e.night || 0), h(e.instrument || 0),
+        e.takeoffs > 0 ? '*' : '', e.landings > 0 ? '*' : '']);
+    const month = end.slice(0, 7);
+    const deadhead = S.entries.filter(e => !e.deleted && !e.planned && (e.logDate || '').startsWith(month) && /^\d?(A|EX)$/i.test(e.duty || '')).reduce((a, e) => a + (e.block || 0), 0);
+    // 회사 출력은 '1년 이내'라도 한 주기 전 정기 Check까지 보여 줌(예: AFLIS 2026/12/02에 2025/10/26 포함) → 14개월
+    const since = (() => { const t = new Date(Date.UTC(+end.slice(0, 4), +end.slice(5, 7) - 1 - 14, +end.slice(8, 10))); return t.toISOString().slice(0, 10); })();
+    const checks = (st.checks || []).filter(x => x.date > since && x.date <= end).sort((a, b) => a.date.localeCompare(b.date));
+    const airline = { OZ: 'ASIANA AIRLINES', KE: 'KOREAN AIR' }[airlineFor(end)] || String((st.profile || {}).employer || '').toUpperCase();
+
+    // 높이(mm) — CSS와 같은 값
+    const PAGE = 297 - 9 - 10, ROW = 4.65, HEAD = 23, SUMMARY = 19.5, RECORD = 22, LOGHEAD = 12.5, LBL = 5, GAP = 4;
+    const tblHeight = n => GAP + LBL + ROW + n * ROW;
+    // 쪽 나누기
+    const pages = [];
+    let cur = null, left = 0;
+    const newPage = () => { cur = []; pages.push(cur); left = PAGE - HEAD; };
+    newPage();
+    cur.push({ t: 'summary' }); cur.push({ t: 'record' }); left -= SUMMARY + RECORD;
+    let i = 0, logStarted = false;
+    while (i < rows.length) {
+      const need = (logStarted ? LOGHEAD - LBL : LOGHEAD) + ROW;
+      if (left < need) { newPage(); }
+      const fit = Math.max(1, Math.floor((left - (logStarted ? LOGHEAD - LBL : LOGHEAD)) / ROW));
+      cur.push({ t: 'log', rows: rows.slice(i, i + fit), label: !logStarted });
+      left -= (logStarted ? LOGHEAD - LBL : LOGHEAD) + Math.min(fit, rows.length - i) * ROW;
+      i += fit; logStarted = true;
+      if (i < rows.length) newPage();
+    }
+    if (!rows.length) { cur.push({ t: 'log', rows: [], label: true }); left -= LOGHEAD; }
+    for (const [t, n] of [['checks', checks.length], ['training', d.training.length]]) {
+      const need = tblHeight(Math.max(n, 1));
+      if (left < need) newPage();
+      cur.push({ t }); left -= need;
+    }
+    if (left < 6 + 6) newPage();
+    cur.push({ t: 'aflis' });
+
+    const N = pages.length;
+    const head = n => `
+      <div class="cd-top"><span class="cd-air">${esc(airline)}</span><span class="cd-title">Flight Log</span><span class="cd-pg">${n}/${N}</span></div>
+      <table class="cd-info"><colgroup><col style="width:31%"><col style="width:17%"><col style="width:17%"><col style="width:17%"><col style="width:18%"></colgroup>
+        <tr><th>Name</th><th>Empno</th><th>A/C</th><th>Duty</th><th>Nationality</th></tr>
+        <tr><td>${esc(d.name)}</td><td>${esc(d.empNo)}</td><td>${esc(d.ac)}</td><td>${esc(d.duty)}</td><td>${esc(d.nationality)}</td></tr></table>`;
+    const LOGCOLS = [['Date', 10.5], ['A/C', 6], ['HL', 5.5], ['FLT NO', 6], ['Route', 10], ['IRR', 4.5], ['Duty', 4.8], ['R/O', 12.25], ['R/I', 12.25], ['Duty<br>time', 5], ['T/S', 4.6], ['N/T', 4.6], ['I/T', 4.6], ['T/O', 4.2], ['L/D', 4.2]];
+    const block = b => {
+      if (b.t === 'summary') return `
+      <p class="cd-lbl">Flight Summary</p>
+      <table class="cd-sum"><tr><th>Total FLT<br>time</th><th>${esc(sm.family)} flight<br>time</th><th>${esc(sm.family)} CAP<br>flight time</th><th>CAP flight<br>time</th><th>Night FLT<br>Time</th><th>Instrument<br>FLT Time</th><th>FLT Time<br>in this month</th><th>Deadhead Time<br>in this month</th></tr>
+        <tr><td>${h(sm.total)}</td><td>${h(sm.typeTotal)}</td><td>${h(sm.typePic)}</td><td>${h(sm.pic)}</td><td>${h(sm.night)}</td><td>${h(sm.instrument)}</td><td>${hr(sm.month)}</td><td>${hr(deadhead)}</td></tr></table>`;
+      if (b.t === 'record') return `
+      <table class="cd-rec"><colgroup><col style="width:17%"><col><col><col><col><col><col><col><col></colgroup>
+        <tr><th rowspan="3">Record</th><th colspan="4">Take-off</th><th colspan="4">Landing</th></tr>
+        <tr><th rowspan="2">Flight</th><th colspan="2">SIM</th><th rowspan="2">TTL</th><th rowspan="2">Flight</th><th colspan="2">SIM</th><th rowspan="2">TTL</th></tr>
+        <tr><th>Day</th><th>Night</th><th>Day</th><th>Night</th></tr>
+        <tr><td>Recent 90 days</td><td>${rc.to.flight}</td><td>${rc.to.simDay}</td><td>${rc.to.simNight}</td><td>${rc.to.ttl}</td><td>${rc.ld.flight}</td><td>${rc.ld.simDay}</td><td>${rc.ld.simNight}</td><td>${rc.ld.ttl}</td></tr></table>`;
+      if (b.t === 'log') return `
+      ${b.label ? '<p class="cd-lbl">Flight Log</p>' : '<div class="cd-sp"></div>'}
+      <table class="cd-log"><colgroup>${LOGCOLS.map(c => `<col style="width:${c[1]}%">`).join('')}</colgroup>
+        <tr class="cd-lh">${LOGCOLS.map(c => `<th>${c[0]}</th>`).join('')}</tr>
+        ${b.rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</table>`;
+      if (b.t === 'checks') return `
+      <p class="cd-lbl cd-gap">Recent Checks within one year</p>
+      <table class="cd-ck"><colgroup><col style="width:20%"><col style="width:37%"><col style="width:20%"><col style="width:23%"></colgroup>
+        <tr><th>Date</th><th>Course</th><th>SIM / RTE</th><th>Note</th></tr>
+        ${checks.map(x => `<tr><td>${esc(coDate(x.date))}</td><td>${esc(x.course)}</td><td>${esc(x.kind)}</td><td>${esc(x.note)}</td></tr>`).join('') || '<tr><td></td><td></td><td></td><td></td></tr>'}</table>`;
+      if (b.t === 'training') return `
+      <p class="cd-lbl cd-gap">Take off and Landing Training</p>
+      <table class="cd-ck"><colgroup><col style="width:20%"><col style="width:57%"><col style="width:23%"></colgroup>
+        <tr><th>Date</th><th>Course</th><th>Note</th></tr>
+        ${d.training.map(x => `<tr><td>${esc(coDate(x.date))}</td><td>${esc(x.course)}</td><td>${esc(x.note)}</td></tr>`).join('') || '<tr><td></td><td></td><td></td></tr>'}</table>`;
+      return `<table class="cd-aflis cd-gapt"><colgroup><col style="width:43%"><col style="width:57%"></colgroup><tr><th>Based on last flight log data from AFLIS</th><td>${esc(coDate(d.lastFlight))}</td></tr></table>`;
+    };
+    $('prPages').innerHTML = pages.map((pg, n) => `<section class="cdoc">${head(n + 1)}${pg.map(block).join('')}</section>`).join('');
+    $('prInfo').textContent = `회사 Flight Log · ${rows.length}편 · ${N}쪽 · A4 세로, 회사 AFLIS 출력과 같은 모양 · R/O·R/I는 UTC · 페이지당 줄 수는 쓰지 않음(쪽에 맞춰 자동)`;
+  }
+
   function drawPrint() {
     const opts = currentPrintOpts();
+    setPageSize(opts.format === 'company');
+    if (opts.format === 'company') return drawCompanyDoc(opts);
     const log = L.buildLog(S.entries, opts);
     const fmt = log.format, cols = log.cols, pf = S.settings.profile || {};
     $('prInfo').textContent = `${fmt.name} · ${log.rowCount}건 · ${log.pages.length}페이지 · ${fmt.note}` +
@@ -931,11 +1036,6 @@
         </table>
         <footer><span>I certify that the entries in this log are true. / 위 기록이 사실임을 확인합니다.</span><span>Signature / 서명 ____________________</span></footer>
       </section>`).join('');
-    if (opts.format === 'company') {
-      const today = todayIn(S.settings.tz), d = companyData(opts.through && opts.through < today ? opts.through : null);
-      $('prPages').insertAdjacentHTML('afterbegin', `<section class="lb-page co-page"><header><b>FLIGHT LOG</b><span>${esc(d.name)}</span><span>${esc(coDate(d.end))}</span></header>${companySheetHtml(d, true)}</section>`);
-      $('prInfo').textContent += ' · 첫 페이지: Flight Summary · 90일 기록 · Check · 훈련';
-    }
   }
 
   /* ===================== 화면 전환 ===================== */

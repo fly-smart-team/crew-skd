@@ -283,6 +283,30 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .lb-page table.co th{background:#eef1f5}
 .lb-page .co-note{color:#333}
 .co-page{min-width:0}
+/* 회사 Flight Log — 회사 AFLIS 출력과 같은 A4 세로 문서 (회사 출력물 사진에서 잰 mm). 높이는 app.js drawCompanyDoc의 값과 같게 */
+.cdoc{width:210mm;height:297mm;box-sizing:border-box;padding:9mm 11mm 10mm;margin:0 auto 16px;background:#fff;color:#000;overflow:hidden;font-family:"IBM Plex Sans KR","Malgun Gothic",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cdoc table{border-collapse:collapse;width:100%;table-layout:fixed}
+.cdoc th,.cdoc td{border:.25mm solid #000;height:4.4mm;padding:0 .5mm;font-size:7.4pt;line-height:1.05;text-align:center;vertical-align:middle;white-space:nowrap;overflow:hidden;font-weight:400}
+.cdoc th{font-weight:700;font-size:7.7pt}
+.cd-top{display:grid;grid-template-columns:1fr auto 1fr;align-items:end;height:9mm;margin:0 0 1mm}
+.cd-air{font-size:8.5pt;font-weight:600;letter-spacing:.02em;padding-bottom:.8mm}
+.cd-title{font-size:17pt;font-weight:700;line-height:1}
+.cd-pg{justify-self:end;font-size:8.5pt;font-weight:600}
+.cd-info th,.cd-info td{height:4.1mm}
+.cd-info{margin:0 0 4mm}
+.cd-lbl{margin:0;height:5mm;font-size:8.3pt;font-weight:700;display:flex;align-items:flex-end;padding-bottom:.5mm;box-sizing:border-box}
+.cd-gap{margin-top:4mm}
+.cd-gapt{margin-top:6mm}
+.cd-sp{height:0}
+.cd-sum th{height:7.4mm;white-space:normal;line-height:1.02}
+.cd-sum td{height:4.9mm}
+.cd-sum{margin:0 0 1.5mm}
+.cd-rec td{height:4.9mm}
+.cd-rec{margin:0 0 3mm}
+.cd-log tr.cd-lh th{height:7mm;white-space:normal;line-height:1.02}
+.cd-aflis th,.cd-aflis td{height:5.4mm}
+@media screen and (max-width:700px){.print-area .cdoc{zoom:.46}}
+@media screen and (min-width:701px) and (max-width:900px){.print-area .cdoc{zoom:.95}}
 /* 휴대폰·태블릿: A4 가로 미리보기를 화면 폭에 맞춰 줄임 (인쇄는 그대로) */
 @media screen and (max-width:700px){.print-area .lb-page{zoom:.31}}
 @media screen and (min-width:701px) and (max-width:1180px){.print-area .lb-page{zoom:.66}}
@@ -296,6 +320,8 @@ table.co td.co-empty{color:var(--mute);text-align:center}
   #view-print{display:block!important}
   .print-area{overflow:visible;margin:0}
   .lb-page{min-width:0;margin:0;padding:0;border-radius:0;page-break-after:always;break-after:page;zoom:1}
+  .cdoc{margin:0;zoom:1;page-break-after:always;break-after:page}
+  .cdoc:last-child{page-break-after:auto;break-after:auto}
   .lb-page:last-child{page-break-after:auto;break-after:auto}
 }
 </style>
