@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.7'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.8'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1706,7 +1706,10 @@
         if (!r.rows.length) return toast(lines.length < 5 ? '글자가 들어 있지 않은(스캔한) PDF입니다. 화면을 사진으로 찍어 가져오세요.' : '이 PDF에서 회사 Flight Log 표를 찾지 못했습니다.', 7000);
       } else {
         const { lines } = await OCR.scanPaper(file, { onStep: t => busy(true, t) });
-        r = CL.parseCompanyLog(lines, { airports });
+        // 사진 오독 공항을 고를 때 쓰는 '자주 간 공항' (IATA → 횟수)
+        const freq = new Map();
+        for (const e of S.entries) if (!e.deleted && !e.isSimulator) for (const c of [e.origin, e.destination]) { const a = airports.get(c); if (a && a.iata) freq.set(a.iata, (freq.get(a.iata) || 0) + 1); }
+        r = CL.parseCompanyLog(lines, { airports, freq });
         busy(false);
         if (!r.rows.length) return toast('회사 Flight Log 표를 찾지 못했습니다. 표 전체가 반듯하게 나오도록 다시 찍어 주세요.', 7000);
       }
@@ -1833,18 +1836,33 @@
         ex.flightNumber !== normFlight(r.flightNumber, r.logDate) ? `편명 ${ex.flightNumber}→${normFlight(r.flightNumber, r.logDate)}` : ''
       ].filter(Boolean).join(', ') : '';
     });
+    const photo = !CLS.pdf;
+    if (photo) rows.forEach(r => {
+      const ex = r.dup;
+      if (!ex) return;
+      const mins = (a, b) => (a == null || b == null ? 0 : Math.abs(a - b) / 60000);
+      r.timeDiff = Math.abs((ex.block || 0) - (r.block || 0)) > 1 || Math.abs((ex.flight || 0) - (r.flight || 0)) > 1 || mins(ex.out, r.out) > 1 || mins(ex.in, r.in) > 1;
+      // 사진에서는 시각만 고침: 검산(Duty time = R/I − R/O)을 통과한 줄의 시각이 다를 때만 '고치기'
+      r.same = !(r.timeDiff && r.ok);
+      if (r.diff) r.diff += r.timeDiff ? (r.ok ? '' : ' (사진 판독이 불확실해 건너뜀)') : ' — 별표·N/T·I/T는 사진 판독이 불확실해 고치지 않음';
+    });
     const nDup = rows.filter(r => r.dup).length, nDiff = rows.filter(r => r.dup && !r.same).length;
+    // 사진 표 날짜 범위 안의 내 기록 중 사진에서 찾지 못한 것 (지우지 않고 그대로 둠, 알려만 줌)
+    const span = rows.map(r => r.logDate).sort();
+    const missed = rows.length ? S.entries.filter(e => !e.deleted && !e.planned && !e.isSimulator && e.logDate >= span[0] && e.logDate <= span[span.length - 1] && !used.has(e.id))
+      .sort((a, b) => a.logDate.localeCompare(b.logDate)) : [];
     // 사진의 Check·훈련 중 아직 없는 것
-    const ckKey = x => x.date + '|' + String(x.course || '').toUpperCase().replace(/\W/g, '');
-    const haveCk = new Set((S.settings.checks || []).map(ckKey)), haveTr = new Set((S.settings.toTraining || []).map(ckKey));
+    const ckKey = x => x.date + '|' + String(x.kind || '').toUpperCase(), trKey = x => x.date;
+    const haveCk = new Set((S.settings.checks || []).map(ckKey)), haveTr = new Set((S.settings.toTraining || []).map(trKey));
     (CLS.checks || []).forEach(x => { x.have = haveCk.has(ckKey(x)); });
-    (CLS.training || []).forEach(x => { x.have = haveTr.has(ckKey(x)); });
+    (CLS.training || []).forEach(x => { x.have = haveTr.has(trKey(x)); });
     const actSel = (i, r) => r.dup
       ? `<select data-cl="${i}" data-k="act" aria-label="이미 있는 기록 처리"><option value="update"${r.same ? '' : ' selected'}>고치기</option><option value="skip"${r.same ? ' selected' : ''}>건너뛰기</option><option value="add">따로 추가</option></select>`
       : `<select data-cl="${i}" data-k="act" aria-label="넣기"><option value="add" selected>${r.plan ? '예정→기록' : '넣기'}</option><option value="skip">빼기</option></select>`;
     const extra = (CLS.checks || []).length || (CLS.training || []).length;
     const cell = (i, f, v, w) => `<input type="text" data-cl="${i}" data-k="${f}" value="${esc(v)}" style="width:${w}" autocomplete="off" autocapitalize="characters">`;
-    const hasCarry = carry && carry.total > 0;
+    const sane = summary && summary.total != null && !(summary.pic > summary.total) && !(summary.typeTotal > summary.total) && !(summary.night > summary.total);
+    const hasCarry = carry && carry.total > 0 && sane && !(!CLS.pdf && S.settings.carry && S.settings.carry.basis === 'company');
     // 줄이 많으면(PDF 전체 경력) 확인이 필요한 줄만 표로 보여 주고 나머지는 기본 처리
     const compact = rows.length > 60;
     const shown = rows.map((r, i) => i).filter(i => !compact || !rows[i].ok || (rows[i].dup && !rows[i].same) || rows[i].plan).slice(0, 300);
@@ -1865,6 +1883,8 @@
       <div class="sec"><h3>읽은 결과</h3>
         <p style="margin:0">${CLS.pdf ? `PDF에서 <b>${esc(coDate(first))} ~ ${esc(coDate(last))}</b> 비행 <b>${rows.length}줄</b>(블록 합계 ${hm(sumBlock)})을 읽었습니다. 새 기록 ${nNew}줄${nSame ? ` · 이미 같은 기록 ${nSame}줄(건너뜀)` : ''}.` : `표에서 <b>${rows.length}줄</b>을 읽었습니다.`}${nWarn ? ` <b style="color:var(--warn)">${nWarn}줄은 확인이 필요합니다</b>(노란 줄).` : ' 모두 검산(Duty time = R/I − R/O)을 통과했습니다.'}
           ${nDup ? ` 같은 날짜에 이미 있는 비행 <b>${nDup}줄</b>: ${nDiff ? `값이 다른 ${nDiff}줄은 <b>고치기</b>, ` : ''}같은 줄은 <b>건너뛰기</b>로 골라 두었습니다. 맨 앞 칸에서 고치기 · 건너뛰기 · 따로 추가를 바꿀 수 있습니다.` : ''}</p>
+        ${missed.length ? `<p class="why">${esc(coDate(span[0]).slice(5))} ~ ${esc(coDate(span[span.length - 1]).slice(5))} 사이 내 기록 중 <b>${missed.length}편</b>은 ${photo ? '사진에서 읽지 못했습니다' : '회사 로그에 없습니다'}. 지우지 않고 그대로 둡니다: ${missed.slice(0, 12).map(e => esc(coDate(e.logDate).slice(5) + ' ' + e.flightNumber)).join(', ')}${missed.length > 12 ? ' …' : ''}${photo ? '. 사진이 비스듬하면 줄을 놓칩니다 — 회사 PDF가 가장 정확합니다.' : ''}</p>` : ''}
+        ${photo && nDup ? '<p class="help" style="margin:4px 0 0">사진으로는 <b>시각(R/O·R/I·Block·T/S)</b>만 고칩니다. 별표(T/O·L/D)·N/T·I/T는 사진 판독이 불확실해 이미 있는 기록 값을 그대로 둡니다.</p>' : ''}
         ${CLS.edgeWarning ? '<p class="why">L/D 칸이 사진 가장자리에 걸려 있어 별표(*)를 놓쳤을 수 있습니다. T/O·L/D 체크를 확인해 주세요. 다음에는 표 전체가 들어오게 찍어 주세요.</p>' : ''}
         <p class="help" style="margin-bottom:6px">${compact ? (shown.length ? `아래 표에는 확인이 필요하거나 이미 있는 기록과 다른 줄 ${shown.length}줄만 나옵니다. 나머지는 그대로 넣습니다.` : '모든 줄을 그대로 넣습니다.') : '칸을 눌러 고칠 수 있습니다.'} 시각은 UTC(R/O·R/I = 회사 로그 그대로), 시간은 시:분.</p>
         <p class="help" style="margin:0">편명 앞자리: ${S.settings.prevAirline && S.settings.airlineSince ? `${esc(coDate(S.settings.airlineSince))} 전 <b>${esc(S.settings.prevAirline)}</b>, 그날부터 <b>${esc(S.settings.airline)}</b>` : `<b>${esc(S.settings.airline)}</b>`} (설정 › 계산 규칙에서 바꿈)</p>
@@ -1986,6 +2006,8 @@
           Object.assign(e, { approaches: base.approaches, approachType: base.approachType, holding: base.holding, examining: base.examining,
             flightNumber: base.source === 'companylog' ? e.flightNumber : base.flightNumber || e.flightNumber, aircraftType: base.aircraftType || e.aircraftType, off: base.off, on: base.on });
           if (base.source !== 'companylog' && base.fn && base.fn !== 'PIC' && base.fn !== 'SIC') e.fn = base.fn; // 직접 고른 CRZ·PICUS 같은 역할 유지
+          if (!CLS.pdf) Object.assign(e, { takeoffs: base.takeoffs, landings: base.landings, nightTakeoffs: base.nightTakeoffs, nightLandings: base.nightLandings,
+            night: base.night, instrument: base.instrument, nightManual: base.nightManual, instrumentManual: base.instrumentManual, fn: base.fn, duty: base.duty || e.duty, instructing: base.instructing, examining: base.examining }); // 사진은 시각만
           nUpd++;
         }
       }

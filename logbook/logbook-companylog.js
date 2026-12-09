@@ -62,7 +62,13 @@
       const c = code.toUpperCase().replace(/0/g, 'O').replace(/1/g, 'I');
       if (c.length === 3 && db.get(c)) return c;
       // 한 글자 오독(CWU→CJU), 한 글자 빠짐(CM→CJU), 한 글자 더(KWJI→KWJ)
-      const cands = db.all().map(a => a.iata).filter(x => x && x.length === 3 && editDistance(x, c) <= 1);
+      let cands = db.all().map(a => a.iata).filter(x => x && x.length === 3 && editDistance(x, c) <= 1);
+      // 두 글자만 읽힌 경우(CU·CJ → CJU): 그 두 글자를 차례대로 품은 공항 중 한국 공항을 먼저
+      if (c.length === 2) {
+        const sub = db.all().filter(a => a.iata && a.iata.length === 3 && new RegExp(c[0] + '.?' + c[1]).test(a.iata));
+        const kr = db.all().filter(a => a.iata && /^RK/.test(a.icao) && a.iata[0] === c[0] && editDistance(a.iata, c) <= 2); // CM → CJU·CJJ
+        cands = [...new Set((sub.length ? sub : kr).concat(kr).map(a => a.iata))];
+      }
       return { unsure: c, cands };
     };
     let origin = fixApt(o1), destination = fixApt(d1);
@@ -136,8 +142,9 @@
    * 못 읽은 공항 고르기: ① 후보가 하나면 그것 ② 앞뒤 구간(앞 도착 = 다음 출발)과 맞는 것
    * ③ 반대쪽 공항과의 거리로 계산한 예상 비행시간이 실제 Duty time과 가장 가까운 것
    */
-  function fixRouteChain(rows, db) {
+  function fixRouteChain(rows, db, freq) {
     db = db || L.airportDB();
+    freq = freq || new Map();
     const label = f => (f === 'origin' ? '출발' : '도착');
     const expected = (a, b) => { const A = db.get(a), B = db.get(b); return A && B ? L.distanceNm(A, B) / 420 * 60 + 25 : null; };
     for (let pass = 0; pass < 2; pass++) {
@@ -153,6 +160,10 @@
           else if (u.cands.length > 1 && typeof other === 'string' && r.block) {
             const sc = u.cands.map(c => ({ c, d: Math.abs((f === 'origin' ? expected(c, other) : expected(other, c)) - r.block) })).filter(x => !isNaN(x.d)).sort((a, b) => a.d - b.d);
             if (sc.length && (sc.length === 1 || sc[1].d - sc[0].d > 30)) { pick = sc[0].c; why = '비행시간으로 판단'; }
+          }
+          if (!pick && u.cands.length > 1) { // 그래도 모르면 내가 자주 간 공항 (다음 후보보다 5배 넘게 많을 때)
+            const fq = u.cands.map(c => ({ c, n: freq.get(c) || 0 })).sort((a, b) => b.n - a.n);
+            if (fq[0].n >= 5 && fq[0].n > 5 * (fq[1].n || 0)) { pick = fq[0].c; why = '자주 간 공항'; }
           }
           if (pick) { r[f] = pick; if (pick !== u.unsure) r.issues.push(`${label(f)} ${u.unsure} → ${pick} (${why})`); }
           else if (pass === 1) { r[f] = u.unsure; r.issues.push(`${label(f)} ${u.unsure}를 확인하세요`); }
@@ -211,7 +222,7 @@
       const r = parseRow(l.text, Object.assign({}, opts, { stars }));
       if (r) { if (cutOff) r.edge = true; rows.push(r); }
     });
-    fixRouteChain(rows, opts.airports);
+    fixRouteChain(rows, opts.airports, opts.freq);
     rows.forEach(r => { r.ok = !r.issues.some(x => /읽지 못|불확실|확인하세요|≠/.test(x)); });
 
     const extra = parseExtras(L2);
