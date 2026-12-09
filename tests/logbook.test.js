@@ -736,3 +736,10 @@ test('회사 Flight Log PDF: 글자 조각 → 줄 → 기록, Duty 코드 역�
   const s = L.companySummary([e, later], null, 'A320', '2026-10-01', '2026-10-31', Object.assign({ typeName: 'A320' }, r.summary));
   assert.deepEqual([s.total, s.typeTotal, s.typePic, s.pic], [60120, 18120, 12120, 12120]);
 });
+
+test('두 기기에서 같은 스케줄을 가져와 겹친 예정 비행은 하나만 남김', () => {
+  const p = (id, extra) => Object.assign(L.newEntry({ planned: true, logDate: '2026-12-08', flightNumber: 'KE333', origin: 'RKSI', destination: 'ZBAA' }), { id }, extra || {});
+  const list = [p('b2'), p('a1'), p('c3', { flightNumber: 'KE334', origin: 'ZBAA', destination: 'RKSI' }), p('d4', { planned: false }), p('e5', { deleted: true })];
+  assert.deepEqual(L.duplicatePlanned(list).map(e => e.id), ['b2']); // 어느 기기에서나 id가 가장 작은 a1을 남김
+  assert.deepEqual(L.duplicatePlanned([p('x'), p('y', { logDate: '2026-12-09' })]), []);
+});

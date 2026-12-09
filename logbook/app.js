@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.5'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.6'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1667,6 +1667,18 @@
     return out;
   }
 
+  /** 두 기기에서 같은 스케줄을 가져와 겹친 예정 비행 정리 (지운 표시라 다른 기기에도 전달됨) */
+  async function dropDuplicatePlans() {
+    const drop = L.duplicatePlanned(S.entries);
+    if (!drop.length) return 0;
+    const now = Date.now(), gone = drop.map(e => Object.assign({}, e, { deleted: true, updatedAt: now }));
+    await DB.putEntries(gone);
+    const byId = new Map(gone.map(g => [g.id, g]));
+    S.entries = S.entries.map(e => byId.get(e.id) || e);
+    markDirty();
+    return gone.length;
+  }
+
   /** PDF 글자 → 줄 (pdf.js는 처음 쓸 때만 불러옴) */
   async function readPdfLines(file) {
     if (!window.pdfjsLib) await loadScript('vendor/pdfjs/pdf.min.js');
@@ -2078,6 +2090,7 @@
       S.settings.carry = Object.assign({}, DEFAULT_SETTINGS.carry, backup.carryForward);
       await DB.set('settings', S.settings);
     }
+    if (await dropDuplicatePlans()) m.changed++;
     if (label) toast(`${label}: 추가 ${m.added}건, 갱신 ${m.updated}건`, 5000);
     return m;
   }
@@ -2327,6 +2340,7 @@
       toast('저장소를 열 수 없습니다: ' + err.message, 8000);
     }
     await ensureSims().catch(() => []);
+    await dropDuplicatePlans().catch(() => 0);
     render();
     DB.persist();
     if (DRIVE.signedIn() && navigator.onLine) sync(false);

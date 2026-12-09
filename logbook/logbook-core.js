@@ -1411,6 +1411,28 @@
    * 두 기기 기록 합치기: 같은 id면 updatedAt이 늦은 쪽. 삭제도 deleted 표시로 전파.
    * 반환: { merged, added, updated } (local 기준으로 바뀐 것 개수)
    */
+  /**
+   * 같은 예정 비행이 두 번 있으면 하나만 남김 (같은 날짜 · 편명 · 구간). 두 기기에서 같은 스케줄을 각각 가져오면
+   * id가 달라 동기화 뒤 겹치므로. 어느 기기에서 해도 같은 것을 남기도록 id가 가장 작은 것을 남김.
+   * 돌려주는 값: 지운 표시를 할 기록들
+   */
+  function duplicatePlanned(entries) {
+    const groups = new Map();
+    for (const e of entries) {
+      if (e.deleted || !e.planned) continue;
+      const k = [e.logDate, String(e.flightNumber || '').toUpperCase(), e.origin, e.destination].join('|');
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(e);
+    }
+    const drop = [];
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      g.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      drop.push(...g.slice(1));
+    }
+    return drop;
+  }
+
   function mergeEntries(local, remote) {
     const map = new Map(local.map(e => [e.id, e]));
     let added = 0, updated = 0;
@@ -1443,7 +1465,7 @@
     MIN, DAY, clock, hmm, parseHMM, dateIn, dateNoon, companyStamp, zulu,
     AIRPORTS, airportDB, parse, toWords, candidates, parseOOOI, estimateSkew, checksumsPass,
     referenceTime, resolveTimes, sunElevation, nightTime, newEntry, recalc, eventTime, live,
-    totals, recency, makeBackup, readBackup, mergeEntries, toCSV, FIELD_LABEL,
+    totals, recency, makeBackup, readBackup, mergeEntries, duplicatePlanned, toCSV, FIELD_LABEL,
     FUNCTIONS, fnOf, instructingOf, functionTime, careerAt, AIRCRAFT_TYPES, AIRCRAFT_ALIASES, aircraftInfo, distanceNm, sunTimes, isFaaNight,
     typeFamily, companySummary, companyRecency, instApproaches, crewNamesOf, crewIndex, periodRange, FILTER_DEFAULT, filterActive, matchFilter, matchQuery, logView, derived, TOTAL_FIELDS, totalsFull, faaCurrency, FORMATS, buildLog, cellText, formatCSV
   };
