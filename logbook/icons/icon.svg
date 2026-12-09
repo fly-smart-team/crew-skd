@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="112" fill="#0b1526"/>
-  <rect x="96" y="120" width="320" height="272" rx="28" fill="#13213a" stroke="#22324f" stroke-width="8"/>
-  <g fill="#5fb8ff" font-family="ui-monospace,Menlo,monospace" font-weight="700" font-size="58">
-    <text x="128" y="206">OUT</text><text x="128" y="292" fill="#4fd39a">IN</text>
+  <rect x="62" y="74" width="388" height="364" rx="40" fill="#04090f" stroke="#22324f" stroke-width="9"/>
+  <g font-family="IBM Plex Mono,ui-monospace,Menlo,Consolas,monospace" font-weight="700" font-size="50" fill="#3ee07a">
+    <text x="104" y="166">OUT</text><text x="408" y="166" text-anchor="end">0102</text>
+    <text x="104" y="240">OFF</text><text x="408" y="240" text-anchor="end">0114</text>
+    <text x="104" y="314">ON</text><text x="408" y="314" text-anchor="end">0631</text>
+    <text x="104" y="388">IN</text><text x="408" y="388" text-anchor="end">0638</text>
   </g>
-  <g fill="#eef3fb" font-family="ui-monospace,Menlo,monospace" font-weight="700" font-size="58" text-anchor="end">
-    <text x="384" y="206">2319</text><text x="384" y="292">0504</text>
-  </g>
-  <rect x="128" y="322" width="256" height="10" rx="5" fill="#5fb8ff" opacity=".55"/>
+  <rect x="262" y="400" width="148" height="8" rx="4" fill="#3ee07a" opacity=".45"/>
 </svg>

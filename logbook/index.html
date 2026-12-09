@@ -52,6 +52,8 @@ h2{font-size:18px;margin:26px 0 10px}
 .mono,.t{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
 .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .sync{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
+.btn.icon{width:44px;padding:0}
+@media(max-width:700px){.sync-long{display:none}.top{flex-wrap:nowrap}.top h1{font-size:26px}}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--mute);flex:none}
 .dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
 .btn{-webkit-user-select:none;user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;font:inherit;font-weight:600;border:0;border-radius:10px;min-height:44px;padding:0 16px;cursor:pointer;background:var(--chip);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;white-space:nowrap}
@@ -62,6 +64,17 @@ h2{font-size:18px;margin:26px 0 10px}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
 .actions .grow{flex:1 1 220px;min-height:56px;font-size:17px}
+#view-log > .actions{flex-wrap:nowrap;align-items:stretch}
+.more{position:relative;flex:none}
+.more > summary{list-style:none;width:56px;height:56px;padding:0}
+.more > summary::-webkit-details-marker{display:none}
+.more[open] > summary{background:var(--acc);color:var(--acc-ink)}
+.more .menu{position:absolute;right:0;top:62px;z-index:6;min-width:280px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px;box-shadow:0 12px 32px rgba(3,10,22,.35);display:flex;flex-direction:column}
+.mi{display:flex;gap:12px;align-items:center;min-height:56px;padding:8px 12px;border:0;border-radius:10px;background:none;color:var(--ink);font:inherit;font-size:16px;font-weight:600;text-align:left;cursor:pointer;-webkit-user-select:none;user-select:none}
+.mi:hover,.mi:focus-visible{background:var(--chip)}
+.mi svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;color:var(--acc)}
+.mi span{display:flex;flex-direction:column}
+.mi small{font-size:13px;font-weight:400;color:var(--mute)}
 input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:42px;padding:0 10px;width:100%}
 textarea{padding:8px 10px;min-height:70px;resize:vertical}
 .search{margin:4px 0 8px}
@@ -72,10 +85,16 @@ textarea{padding:8px 10px;min-height:70px;resize:vertical}
 .board{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .row{display:grid;grid-template-columns:56px minmax(0,1fr) auto auto;gap:2px 14px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--line);cursor:pointer}
 .row:hover{background:color-mix(in srgb,var(--chip) 60%,transparent)}
-.row .d{font:500 14px/1.2 "IBM Plex Mono",monospace;color:var(--mute)}
+.row .d{font:500 14px/1.2 "IBM Plex Mono",monospace;color:var(--mute);display:flex;flex-direction:column;gap:3px}
+.row .d small{font:700 11px/1.1 "IBM Plex Sans KR",system-ui,sans-serif;letter-spacing:.02em;color:var(--mute)}
 .row .ttl{font-weight:700;font-size:17px;line-height:1.3}
 .row .sub{font-size:13px;color:var(--mute)}
 .badges{display:flex;gap:6px;align-items:center}
+.badges:empty{display:none}
+.years{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 8px;padding:2px 0}
+.years::-webkit-scrollbar{display:none}
+.years button{flex:none;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--mute);font:600 14px "IBM Plex Mono",monospace;cursor:pointer}
+.years button:hover,.years button:focus-visible{color:var(--ink);border-color:var(--acc)}
 .badge{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--chip);white-space:nowrap}
 .blk{text-align:right}
 .blk .t{font-size:21px;font-weight:600;line-height:1.1;display:block}
@@ -141,6 +160,28 @@ textarea{padding:8px 10px;min-height:70px;resize:vertical}
 .tabs button[aria-current=page]{color:var(--acc);background:var(--chip)}
 .tabs svg{width:22px;height:22px}
 
+/* 요약: 맨 위 한 장 + 펼치기 */
+.today-card{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:8px 0 6px}
+table.kv{width:100%;border-collapse:collapse;margin-top:6px}
+table.kv td{padding:3px 0;font-size:14px;border-bottom:1px solid var(--line)}
+table.kv td:last-child{text-align:right;font:600 15px "IBM Plex Mono",monospace}
+table.kv tr:last-child td{border-bottom:0}
+table.kv td:first-child{text-align:left;padding-left:0}
+.toc{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 8px}
+.toc button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+details.fold{border-top:1px solid var(--line)}
+details.fold > summary{list-style:none;cursor:pointer;display:flex;align-items:center;min-height:56px}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary h2{margin:0;flex:1;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+details.fold > summary::after{content:"펼치기";font-size:13px;color:var(--mute);font-weight:600}
+details.fold[open] > summary::after{content:"접기"}
+details.fold[open]{padding-bottom:14px}
+details.edmore > summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:56px;margin:14px 0 0;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+details.edmore > summary::-webkit-details-marker{display:none}
+details.edmore > summary span{display:flex;flex-direction:column}
+details.edmore > summary small{font-size:13px;color:var(--mute)}
+details.edmore > summary::after{content:"자세히";font-size:13px;font-weight:600;color:var(--acc)}
+details.edmore[open] > summary{display:none}
 /* 편집 */
 dialog{border:0;padding:0;background:var(--bg);color:var(--ink);width:100%;max-width:760px;max-height:100dvh;height:100dvh;margin:0 auto}
 @media(min-width:800px){dialog{height:auto;max-height:92dvh;margin:4dvh auto;border-radius:16px;border:1px solid var(--line)}}
@@ -242,6 +283,9 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .lb-page table.co th{background:#eef1f5}
 .lb-page .co-note{color:#333}
 .co-page{min-width:0}
+/* 휴대폰·태블릿: A4 가로 미리보기를 화면 폭에 맞춰 줄임 (인쇄는 그대로) */
+@media screen and (max-width:700px){.print-area .lb-page{zoom:.31}}
+@media screen and (min-width:701px) and (max-width:1180px){.print-area .lb-page{zoom:.66}}
 @page{size:A4 landscape;margin:8mm}
 @media print{
   body{background:#fff;padding:0;display:block;height:auto;overflow:visible}
@@ -251,7 +295,7 @@ table.co td.co-empty{color:var(--mute);text-align:center}
   .top,.tabs,.banner,.no-print,#view-log,#view-sum,#view-set,.toast,.busy,dialog{display:none!important}
   #view-print{display:block!important}
   .print-area{overflow:visible;margin:0}
-  .lb-page{min-width:0;margin:0;padding:0;border-radius:0;page-break-after:always;break-after:page}
+  .lb-page{min-width:0;margin:0;padding:0;border-radius:0;page-break-after:always;break-after:page;zoom:1}
   .lb-page:last-child{page-break-after:auto;break-after:auto}
 }
 </style>
@@ -260,9 +304,9 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 <header class="apphead">
   <div class="top">
     <h1 id="title">로그북</h1>
-    <div class="sync"><span class="dot" id="syncDot"></span><span id="syncText">이 기기에 저장됨</span>
-      <button class="btn sm" id="syncBtn">구글 드라이브 연결</button>
-      <button class="btn sm" id="reloadBtn" aria-label="새로 고침">↻ v1.4</button></div>
+    <div class="sync"><span id="syncText" class="sync-long">이 기기에 저장됨</span>
+      <button class="btn sm" id="syncBtn"><span class="dot" id="syncDot"></span><span id="syncShort">연결</span></button>
+      <button class="btn sm icon" id="reloadBtn" aria-label="새로 고침"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg></button></div>
   </div>
 </header>
 <main class="scroller" id="scroller">
@@ -281,15 +325,21 @@ table.co td.co-empty{color:var(--mute);text-align:center}
         OOOI 화면 찍기</label>
       <input type="file" id="scanFile" accept="image/*" hidden>
       <input type="file" id="scanInto" accept="image/*" hidden>
-      <label class="btn" for="skdFile">📅 스케줄 가져오기</label>
-      <label class="btn" for="clFile">📄 회사 로그 가져오기</label>
       <input type="file" id="clFile" accept="image/*,application/pdf,.pdf" hidden>
       <input type="file" id="skdFile" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
-      <button class="btn" id="addManual">+ 직접 입력</button>
-      <button class="btn" id="addSim">+ 시뮬레이터</button>
+      <details class="more" id="addMenu">
+        <summary class="btn" aria-label="추가: 직접 입력, 시뮬레이터, 스케줄, 회사 로그"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary>
+        <div class="menu" role="group" aria-label="추가">
+          <button class="mi" id="addManual"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg><span>직접 입력<small>OFF·ON 없이도, 회사 로그 보고</small></span></button>
+          <button class="mi" id="addSim"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>시뮬레이터<small>정기 훈련·평가, 이착륙 횟수</small></span></button>
+          <label class="mi" for="skdFile"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>스케줄 가져오기<small>MONTHLY SKD · Crew Roster 엑셀</small></span></label>
+          <label class="mi" for="clFile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg><span>회사 로그 가져오기<small>Flight Log PDF 또는 사진</small></span></label>
+        </div>
+      </details>
     </div>
     <div id="logTools"></div>
     <input class="search" id="search" type="search" placeholder="편명, HL, 공항, 날짜, 함께 탄 사람 이름으로 찾기" aria-label="기록 찾기">
+    <nav class="years" id="yearBar" aria-label="연도로 이동" hidden></nav>
     <div id="board"></div>
   </section>
 

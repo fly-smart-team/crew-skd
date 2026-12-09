@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.4'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.5'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -207,22 +207,22 @@
       : `${esc(e.flightNumber || '편명 없음')} <span style="font-weight:600">${esc(airports.display(e.origin))}→${esc(airports.display(e.destination))}</span>`;
     const sub = [e.aircraftType && !e.isSimulator ? e.aircraftType : '', e.registration, e.isSimulator ? e.fstdType : '',
       e.isSimulator ? '' : L.crewNamesOf(e).slice(0, 2).join(', ')].filter(Boolean).map(esc).join(' · ');
-    const dutyBadge = e.isSimulator ? '' : `<span class="badge duty" title="Duty">${esc({ PIC: 'PIC', SIC: 'F/O', PICUS: 'PICUS', RELIEF: 'CRZ', DUAL: 'Dual', OBS: 'OBS' }[L.fnOf(e)])}</span>` +
-      (L.instructingOf(e) ? '<span class="badge duty">IP</span>' : '') + (e.examining ? '<span class="badge duty">평가</span>' : '');
-    const badges = dutyBadge + (e.planned ? [
+    // Duty는 날짜 아래, T/O·L/D·야간은 시간 아래 — 편명·구간이 잘리지 않게 (가운데 표시는 예정·사진 같은 드문 것만)
+    const duty = e.isSimulator ? 'SIM' : ({ PIC: 'CAP', SIC: 'F/O', PICUS: 'PICUS', RELIEF: 'CRZ', DUAL: 'Dual', OBS: 'OBS' }[L.fnOf(e)] || '') +
+      (L.instructingOf(e) ? ' IP' : '') + (e.examining ? ' 평가' : '');
+    const badges = e.planned ? [
       '<span class="badge plan">예정</span>',
       e.roleSure === false ? '<span class="badge warn">역할 확인</span>' : ''
-    ].join('') : [
-      e.takeoffs > 0 ? `<span class="badge">T/O${e.nightTakeoffs ? ' ☾' : ''}${e.takeoffs > 1 ? ' ×' + e.takeoffs : ''}</span>` : '',
-      e.landings > 0 ? `<span class="badge">L/D${e.nightLandings ? ' ☾' : ''}${e.landings > 1 ? ' ×' + e.landings : ''}</span>` : '',
-      e.hasPhoto ? '<span class="badge" title="스캔 사진 있음">📷</span>' : ''
-    ].join(''));
+    ].join('') : (e.hasPhoto ? '<span class="badge" title="스캔 사진 있음"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="사진 있음" role="img"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>' : '');
+    const cnt = n => (n > 1 ? '×' + n : '');
+    const marks = e.planned ? '' : [e.takeoffs > 0 ? 'T/O' + (e.nightTakeoffs ? '☾' : '') + cnt(e.takeoffs) : '', e.landings > 0 ? 'L/D' + (e.nightLandings ? '☾' : '') + cnt(e.landings) : '',
+      e.night ? '☾' + L.hmm(e.night) : ''].filter(Boolean).join(' ');
     const blk = e.planned
       ? `<span class="blk"><span class="t">${e.schedOut != null && !e.schedNoTime ? L.zulu(e.schedOut) + 'Z' : '—'}</span><small>STD</small></span>`
-      : `<span class="blk"><span class="t">${L.hmm(e.block)}</span>${e.night ? `<small>☾ ${L.hmm(e.night)}</small>` : ''}</span>`;
+      : `<span class="blk"><span class="t">${L.hmm(e.block)}</span>${marks ? `<small>${esc(marks)}</small>` : ''}</span>`;
     const isToday = e.logDate === today, picked = SEL && SEL.has(e.id);
     return `<li class="row${e.planned ? ' plan' : ''}${isToday ? ' today' : ''}${SEL ? ' selmode' : ''}${picked ? ' picked' : ''}" data-id="${esc(e.id)}" tabindex="0" role="${SEL ? 'checkbox' : 'button'}"${SEL ? ` aria-checked="${!!picked}"` : ''} aria-label="${esc(e.logDate)} ${esc(e.flightNumber)} ${SEL ? '선택' : e.planned ? '예정 비행 기록하기' : '열기'}">
-      ${SEL ? `<input type="checkbox" class="selbox" tabindex="-1" aria-hidden="true" ${picked ? 'checked' : ''}>` : ''}<span class="d">${isToday ? '오늘' : esc(e.logDate.slice(5).replace('-', '/'))}</span>
+      ${SEL ? `<input type="checkbox" class="selbox" tabindex="-1" aria-hidden="true" ${picked ? 'checked' : ''}>` : ''}<span class="d">${isToday ? '오늘' : esc(e.logDate.slice(5).replace('-', '/'))}${duty ? `<small>${esc(duty)}</small>` : ''}</span>
       <span><span class="ttl">${title}</span><br><span class="sub">${sub}</span></span>
       <span class="badges">${badges}</span>
       ${blk}</li>`;
@@ -257,7 +257,7 @@
 
     if (!v.items.length) {
       const empty = filtering ? '조건에 맞는 기록이 없습니다.'
-        : LV.tab === 'up' ? '오늘과 앞으로 예정된 비행이 없습니다.<br><b>📅 스케줄 가져오기</b>로 비행을 미리 넣어 두거나, 비행 후 <b>OOOI 화면 찍기</b>를 하세요.'
+        : LV.tab === 'up' ? '오늘과 앞으로 예정된 비행이 없습니다.<br><b>+ › 스케줄 가져오기</b>로 비행을 미리 넣어 두거나, 비행 후 <b>OOOI 화면 찍기</b>를 하세요.'
           : LV.tab === 'rec' ? '저장한 기록이 없습니다.<br>비행 후 MCDU의 <b>AOC › OOOI STATUS</b> 화면을 <b>OOOI 화면 찍기</b>로 찍으세요.'
             : '아직 기록이 없습니다.';
       board.innerHTML = peopleHtml + sumHtml + staleHtml + `<p class="empty">${empty}</p>`;
@@ -278,7 +278,7 @@
         const done = items.filter(e => !e.isSimulator && !e.planned), plan = items.filter(e => e.planned);
         const planMin = plan.reduce((a, e) => a + (e.schedOut != null && e.schedIn != null ? Math.round((e.schedIn - e.schedOut) / MIN) : 0), 0);
         const right = [done.length ? L.hmm(done.reduce((a, e) => a + e.block, 0)) : '', plan.length ? `예정 ${plan.length}편 · ${L.hmm(planMin)}` : ''].filter(Boolean).join(' · ') || L.hmm(0);
-        html += `<div class="month"><span>${esc(g.k.replace('-', '년 '))}월</span><span class="mono">${right}</span></div>`;
+        html += `<div class="month" data-y="${esc(g.k.slice(0, 4))}"><span>${esc(g.k.replace('-', '년 '))}월</span><span class="mono">${right}</span></div>`;
         g.parts.forEach((part, pi) => {
           if (pi === g.todayAt) html += `<div class="today-line"><span>오늘 ${esc(today.slice(5).replace('-', '/'))}</span></div>`;
           if (part.length) html += `<ul class="board">${part.map(e => rowHtml(e, today)).join('')}</ul>`;
@@ -287,6 +287,17 @@
       board.innerHTML = peopleHtml + sumHtml + staleHtml + html;
     }
 
+    // 연도 바로가기: 목록에 있는 해만, 누르면 그 해 첫 달 제목으로
+    const years = [...new Set([...board.querySelectorAll('.month[data-y]')].map(m => m.dataset.y))];
+    const yb = $('yearBar');
+    if (yb) {
+      yb.hidden = years.length < 2;
+      yb.innerHTML = years.map(y => `<button type="button" data-year="${esc(y)}" aria-label="${esc(y)}년으로 이동">${esc(y)}</button>`).join('');
+      yb.querySelectorAll('[data-year]').forEach(b => b.addEventListener('click', () => {
+        const m = board.querySelector(`.month[data-y="${CSS.escape(b.dataset.year)}"]`);
+        if (m) $('scroller').scrollTo({ top: m.getBoundingClientRect().top - $('scroller').getBoundingClientRect().top + $('scroller').scrollTop - 4 });
+      }));
+    }
     if ($('clearFilter')) $('clearFilter').addEventListener('click', resetFilter);
     if ($('toggleStale')) $('toggleStale').addEventListener('click', () => { LV.showStale = !LV.showStale; saveLV(); renderBoard(); });
     const cs = $('clearStale');
@@ -362,8 +373,7 @@
 
     $('view-sum').innerHTML = `
       ${st.profile && st.profile.name ? `<p class="help" style="margin-top:0"><b>${esc(st.profile.name)}</b>${career ? ` · 현재 ${esc(career.title || L.FUNCTIONS[career.fn].label)}${career.aircraftType ? ' · ' + esc(career.aircraftType) : ''}` : ''}</p>` : ''}
-      <h2>최근 비행 요건</h2>
-      <div class="cards">
+      <div class="today-card">
         <div class="rec">
           <b>ICAO · 회사 — 90일 이착륙</b><br>${state(rec.isCurrent, '충족', `미달 (각 ${rec.required}회)`)}
           <table><thead><tr><th></th><th>비행</th><th>SIM</th><th>합계</th></tr></thead><tbody>
@@ -372,6 +382,17 @@
           </tbody></table>
           ${rec.validUntil ? `<p class="help">추가 이착륙이 없으면 <b>${fmtDate(rec.validUntil)}</b>까지</p>` : ''}
         </div>
+        ${(() => {
+          const d = companyData(), s2 = d.sum, h = L.hmm, last = d.allChecks[0];
+          return `<div class="rec">
+          <b>Flight Summary</b><br><span class="help">${s2.snapAsOf ? `회사 AFLIS ${esc(coDate(s2.snapAsOf))} + 그 뒤 비행` : '기록과 이월 누계로 계산'}</span>
+          <table class="kv"><tbody>
+            <tr><td>Total</td><td>${h(s2.total)}</td></tr><tr><td>CAP</td><td>${h(s2.pic)}</td></tr>
+            <tr><td>${esc(s2.family)} Flight</td><td>${h(s2.typeTotal)}</td></tr><tr><td>Night</td><td>${h(s2.night)}</td></tr><tr><td>Instrument</td><td>${h(s2.instrument)}</td></tr>
+          </tbody></table>
+          ${last ? `<p class="help">최근 Check: <b>${esc(coDate(last.date))}</b> ${esc(last.course)}${last.kind ? ' · ' + esc(last.kind) : ''}</p>` : ''}
+        </div>`;
+        })()}
         ${st.showFaa ? `<div class="rec">
           <b>FAA — 야간 90일</b><br>${state(faa.night.isCurrent, '충족', '미달 (이륙·완전 정지 착륙 각 3회)')}
           <p class="help">일몰 1시간 후 ~ 일출 1시간 전 기준<br>이륙 ${faa.night.takeoffs} · 착륙 ${faa.night.landings}</p>
@@ -384,17 +405,20 @@
           ${faa.instrument.validUntil ? `<p class="help"><b>${fmtDate(faa.instrument.validUntil)}</b>까지</p>` : ''}
         </div>` : ''}
       </div>
-      <h2>누계</h2>
+      ${companyBlock()}
+      ${fold('total', `누계 전체 <span class="help">총 ${L.hmm(tot.total)}</span>`, `
       <div class="cards">${timeCards}</div>
       <div class="cards" style="margin-top:10px">${countCards}</div>
-      <p class="help">${c.asOf ? `이월 누계(${esc(c.asOf)}까지) + 그 뒤 앱 기록. ` : ''}설정 › 이월 누계에서 바꿀 수 있습니다. 계기 접근은 회사 로그에 없어서 앱에서 넣은 접근만 셉니다.</p>
-      ${crewTop.length ? `<h2>자주 함께 탄 조종사</h2>
+      <p class="help">${c.asOf ? `이월 누계(${esc(c.asOf)}까지) + 그 뒤 앱 기록. ` : ''}설정 › 이월 누계에서 바꿀 수 있습니다. 계기 접근은 회사 로그에 없어서 앱에서 넣은 접근만 셉니다.</p>`)}
+      ${fold('month', `이번 달 (${esc(month.replace('-', '년 '))}월) <span class="help">${L.hmm(mon.total)} · ${mon.flights}편</span>`, `
+      <div class="cards">${card('비행시간', L.hmm(mon.total))}${card('편수', mon.flights)}${card('기장', L.hmm(mon.pic))}${card('야간', L.hmm(mon.night))}${card('이착륙', mon.takeoffs + ' / ' + mon.landings)}</div>`)}
+      ${crewTop.length ? fold('crew', '자주 함께 탄 조종사', `
       <ul class="list-plain">${crewTop.map(p => `<li><button class="btn sm" data-crew="${esc(p.name)}">${esc(p.name)}</button><span class="help mono">${p.count}회 · 마지막 ${esc(p.last.replace(/-/g, '/'))}</span></li>`).join('')}</ul>
-      <p class="help">이름을 누르면 함께 탄 비행만 보여 줍니다. 로그북 탭 검색창에 이름을 넣어도 됩니다.</p>` : ''}
-      <h2>이번 달 (${esc(month.replace('-', '년 '))}월)</h2>
-      <div class="cards">${card('비행시간', L.hmm(mon.total))}${card('편수', mon.flights)}${card('기장', L.hmm(mon.pic))}${card('야간', L.hmm(mon.night))}${card('이착륙', mon.takeoffs + ' / ' + mon.landings)}</div>
-      ${companyBlock()}`;
+      <p class="help">이름을 누르면 함께 탄 비행만 보여 줍니다. 로그북 탭 검색창에 이름을 넣어도 됩니다.</p>`) : ''}`;
     bindCompanyForms();
+    $('view-sum').querySelectorAll('details.fold').forEach(d => d.addEventListener('toggle', () => {
+      try { localStorage.setItem('logbook.fold.' + d.dataset.fold, d.open ? '1' : ''); } catch (e) { /* 무시 */ }
+    }));
   }
 
   /* ---------- 회사 로그 형식 (Flight Summary · 90일 · Check · T/O & L/D 훈련) ---------- */
@@ -464,7 +488,7 @@
 
   function companyBlock() {
     const d = companyData();
-    return `<h2>회사 로그 형식</h2>
+    return fold('company', '회사 로그 형식 <span class="help">Check · 훈련 입력</span>', `
       <div class="sec co-wrap">${companySheetHtml(d, false)}
         ${d.allChecks.length > d.checks.length ? '<p class="help">흐린 줄은 1년이 지난 Check — 회사 형식 출력에는 빠집니다.</p>' : ''}
         <div class="co-grid" style="margin-top:12px">
@@ -474,6 +498,7 @@
               <div class="field"><label for="ckCourse">Course</label><input id="ckCourse" list="ckCourses" placeholder="Recurrent (2nd half)" required autocomplete="off"></div>
               <div class="field"><label for="ckKind">SIM/RTE</label>${selectHtml('ckKind', [['SIM', 'SIM'], ['RTE', 'RTE'], ['LOE', 'LOE'], ['', '—']], 'SIM')}</div>
               <div class="field"><label for="ckNote">Note</label><input id="ckNote" list="ckNotes" placeholder="SBE" autocomplete="off" autocapitalize="characters"></div>
+              <div class="field"><label for="ckSims">SIM 이륙·착륙 횟수 (각각)</label><input id="ckSims" type="number" min="0" max="30" inputmode="numeric" placeholder="3"></div>
             </div>
             <datalist id="ckCourses"><option value="Recurrent (1st half)"><option value="Recurrent (2nd half)"><option value="Recurrent"><option value="CAT-I/II/III Recurrent"><option value="Proficiency Check"><option value="Line Check"><option value="EBT"></datalist>
             <datalist id="ckNotes"><option value="SBE"><option value="PASS"></datalist>
@@ -484,14 +509,22 @@
               <div class="field"><label for="trDate">Date</label><input type="date" id="trDate" required></div>
               <div class="field"><label for="trCourse">Course</label><input id="trCourse" value="T/O & L/D" autocomplete="off"></div>
               <div class="field"><label for="trNote">Note</label><input id="trNote" list="trNotes" value="SIMULATOR TRAINING" autocomplete="off"></div>
+              <div class="field"><label for="trSims">SIM 이륙·착륙 횟수 (각각)</label><input id="trSims" type="number" min="0" max="30" inputmode="numeric" placeholder="3"></div>
             </div>
             <datalist id="trNotes"><option value="SIMULATOR TRAINING"><option value="AIRCRAFT"></datalist>
             <div class="actions" style="margin:8px 0 0"><button class="btn pri" type="submit">훈련 추가</button></div>
           </form>
         </div>
         <div class="actions"><button class="btn" type="button" id="coPrint">회사 형식으로 출력</button></div>
-        <p class="help">Flight Summary·90일 기록은 기록에서 자동 계산합니다(이월 누계 포함). Check와 훈련은 직접 넣거나 <b>📄 회사 로그 가져오기</b>로 사진에서 읽어 옵니다. 다른 기기와 동기화됩니다.</p>
-      </div>`;
+        <p class="help">Flight Summary·90일 기록은 기록에서 자동 계산합니다(이월 누계 포함). Check와 훈련은 직접 넣거나 <b>+ › 회사 로그 가져오기</b>로 PDF·사진에서 읽어 옵니다. 다른 기기와 동기화됩니다.</p>
+      </div>`);
+  }
+
+  /** 펼치기 묶음 (열림 상태는 이 기기에 기억) */
+  function fold(key, title, body) {
+    let open = false;
+    try { open = localStorage.getItem('logbook.fold.' + key) === '1'; } catch (e) { /* 무시 */ }
+    return `<details class="fold" data-fold="${esc(key)}"${open ? ' open' : ''}><summary><h2>${title}</h2></summary>${body}</details>`;
   }
 
   function bindCompanyForms() {
@@ -502,15 +535,19 @@
       ev.preventDefault();
       const x = { id: id(), date: $('ckDate').value, course: $('ckCourse').value.trim(), kind: $('ckKind').value, note: $('ckNote').value.trim().toUpperCase() };
       if (!x.date || !x.course) return toast('Date와 Course를 넣어 주세요.');
+      if (x.kind === 'SIM' && $('ckSims').value !== '') x.sims = Math.max(0, +$('ckSims').value || 0);
       await saveSettings({ checks: (S.settings.checks || []).concat(x) });
-      renderSummary(); toast('Check를 추가했습니다.');
+      const made = await ensureSims();
+      renderSummary(); toast(made.length ? `Check를 추가하고 시뮬레이터 기록(이착륙 ${x.sims || 0}회)도 넣었습니다.` : 'Check를 추가했습니다.');
     });
     f2.addEventListener('submit', async ev => {
       ev.preventDefault();
       const x = { id: id(), date: $('trDate').value, course: $('trCourse').value.trim() || 'T/O & L/D', note: $('trNote').value.trim() };
       if (!x.date) return toast('Date를 넣어 주세요.');
+      if ($('trSims').value !== '') x.sims = Math.max(0, +$('trSims').value || 0);
       await saveSettings({ toTraining: (S.settings.toTraining || []).concat(x) });
-      renderSummary(); toast('훈련 기록을 추가했습니다.');
+      const made = await ensureSims();
+      renderSummary(); toast(made.length ? `훈련 기록과 시뮬레이터 기록(이착륙 ${x.sims || 0}회)을 넣었습니다.` : '훈련 기록을 추가했습니다.');
     });
     $('coPrint').addEventListener('click', async () => {
       await saveSettings({ print: Object.assign({}, S.settings.print, { format: 'company' }) });
@@ -547,7 +584,9 @@
     const field = (id, label, value, extra) => `<div class="field"><label for="${id}">${label}</label><input id="${id}" value="${esc(value || '')}" ${extra || ''}></div>`;
 
     $('view-set').innerHTML = `
-      <h2>조종사 정보</h2>
+      <nav class="toc" aria-label="설정 목차">${[['set-prof', '조종사 정보'], ['set-career', '경력'], ['set-carry', '이월 누계'], ['syncSec', '동기화 · 백업'], ['set-rules', '계산 규칙'], ['set-types', '기종'], ['set-apts', '공항']]
+        .map(([id, t]) => `<button type="button" data-goto="${id}">${t}</button>`).join('')}</nav>
+      <h2 id="set-prof">조종사 정보</h2>
       <div class="sec">
         <div class="form">
           ${field('pName', '이름', pf.name, 'autocomplete="name"')}
@@ -563,7 +602,7 @@
         <p class="help">출력물 머리말에 들어갑니다. 호출부호는 비행 입력의 FLIGHT ID 앞자리 기본값입니다 (바꾼 날 전 비행은 이전 호출부호). 이 기기와 동기화한 곳에만 저장됩니다.</p>
       </div>
 
-      <h2>경력 단계</h2>
+      <h2 id="set-career">경력 단계</h2>
       <div class="sec">
         <p class="help" style="margin-top:0">부기장으로 시작한 날, 기장이 된 날, 교관·평가관이 된 날처럼 <b>바뀐 날짜마다 한 줄</b>씩 넣으세요. 새 비행을 입력하면 그 날짜에 맞는 역할이 자동으로 정해집니다.</p>
         <ul class="list-plain">${careers.map(p => `<li><span><b class="mono">${esc(p.from)}</b>부터 · ${esc(p.title || L.FUNCTIONS[p.fn].label)} · ${esc(L.FUNCTIONS[p.fn].label)}${p.aircraftType ? ' · ' + esc(p.aircraftType) : ''}${p.employer ? ' · ' + esc(p.employer) : ''}${p.instructor ? ' · 교관' : ''}${p.examiner ? ' · 평가관' : ''}</span>
@@ -581,7 +620,7 @@
         <div class="actions"><button class="btn" id="addCareer">경력 단계 추가</button></div>
       </div>
 
-      <h2>이월 누계 (앱 쓰기 전까지의 기록)</h2>
+      <h2 id="set-carry">이월 누계 (앱 쓰기 전까지의 기록)</h2>
       <div class="sec">
         <p class="help" style="margin-top:0">회사 로그북이나 이전 로그북의 누계를 넣으세요. 시간은 <span class="mono">시:분</span> (예 <span class="mono">8584:14</span>). 모르는 항목은 0으로 두면 됩니다.</p>
         <div class="form">
@@ -633,7 +672,7 @@
         <p class="help" id="persistInfo"></p>
       </div>
 
-      <h2>계산 규칙 · 기본값</h2>
+      <h2 id="set-rules">계산 규칙 · 기본값</h2>
       <div class="sec"><div class="form">
         ${field('sType', '기본 기종 (경력 단계에 없을 때)', st.defaultType, 'autocapitalize="characters"')}
         <div class="field"><label for="sTz">회사 양식 날짜 기준</label>${selectHtml('sTz', [['Asia/Seoul', '한국 시간'], ['UTC', 'UTC']], st.tz)}</div>
@@ -645,7 +684,7 @@
         ${field('sRegPre', '등록부호 기본 앞자리', st.regPrefix, 'autocapitalize="characters" maxlength="3" placeholder="HL"')}
       </div></div>
 
-      <h2>기종</h2>
+      <h2 id="set-types">기종</h2>
       <div class="sec">
         <p class="help" style="margin-top:0">에어버스·보잉 등 주요 기종 ${L.AIRCRAFT_TYPES.length}개는 다인 조종·다발·터빈(AMEL)으로 들어 있습니다. 다른 기종은 여기서 추가하세요.</p>
         <ul class="list-plain">${(st.aircraft || []).map((t, i) => `<li><span class="mono">${esc(t.code)} · ${esc(t.name)} · ${t.mp ? '다인' : '1인'} · ${t.me ? '다발' : '단발'} · ${esc(t.cls)}${t.turbine ? ' · 터빈' : ''}</span><button class="btn sm danger" data-del-ac="${i}">삭제</button></li>`).join('')}</ul>
@@ -661,7 +700,7 @@
         <div class="actions"><button class="btn" id="addAc">기종 추가</button></div>
       </div>
 
-      <h2>공항</h2>
+      <h2 id="set-apts">공항</h2>
       <div class="sec">
         <p class="help" style="margin-top:0">한국·일본·중국·동남아 주요 공항 ${L.AIRPORTS.length}곳이 들어 있습니다. 없는 공항은 좌표와 시간대를 넣으면 야간 시간이 계산됩니다.</p>
         <ul class="list-plain">${(st.airports || []).map((a, i) => `<li><span class="mono">${esc(a.icao)} / ${esc(a.iata)} · ${esc(a.lat)}, ${esc(a.lon)} · ${esc(a.tz)}</span><button class="btn sm danger" data-del-apt="${i}">삭제</button></li>`).join('')}</ul>
@@ -677,6 +716,7 @@
       </div>
       <p class="help">기록 ${live().length}건 · 앱 버전 v${esc(window.LOGBOOK_VERSION || '')} · 오른쪽 위 <b>↻</b>를 누르면 최신 버전으로 새로 고칩니다 (기록은 그대로).</p>`;
 
+    $('view-set').querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => { const el = $(b.dataset.goto); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }));
     DB.persist().then(ok => {
       const el = $('persistInfo');
       if (el) el.textContent = ok ? '이 기기의 저장 공간은 보호 상태입니다 (브라우저가 임의로 지우지 않음).'
@@ -1138,10 +1178,17 @@
           ${box('', 'FLIGHT', `<span class="m-val" id="cFlight"></span><input class="m-in m-time" id="flightIn" inputmode="numeric" placeholder="-:--" aria-label="비행시간 (T/S, 시:분)" hidden><span class="m-sub" id="flightNote"></span>`, true)}
         </div>
         <div class="m-foot">
-          <label class="m-key" for="scanInto">📷 화면 찍어 채우기</label>
+          <label class="m-key" for="scanInto"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-4px"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg> 화면 찍어 채우기</label>
           <span class="m-hint">시각은 4자리 UTC. 날짜는 OUT부터 자동</span>
         </div>
       </div>
+      ${(() => {
+        // 회사 로그에서 온 기록은 MCDU 칸과 한 줄 요약만 보이고 나머지는 접어 둠
+        const fold = e.source === 'companylog' && !D.isNew && !D.fromPlan;
+        const f = L.fnOf(e), sumLine = [({ PIC: 'CAP', SIC: 'F/O', PICUS: 'PICUS', RELIEF: 'CRZ', DUAL: 'Dual', OBS: 'OBS' }[f] || f) + (e.duty ? ` (${e.duty})` : ''),
+          e.takeoffs ? 'T/O' : '', e.landings ? 'L/D' : '', e.night ? '야간 ' + L.hmm(e.night) : '', e.instrument ? '계기 ' + L.hmm(e.instrument) : ''].filter(Boolean).join(' · ');
+        return `<details class="edmore"${fold ? '' : ' open'}><summary><span><b>이착륙 · Duty · 접근 · 시간 · 비고</b><small>${esc(sumLine)}</small></span></summary>`;
+      })()}
       <div class="sec"><h3>T/O · L/D — 내가 한 이착륙</h3>
         <div class="role${D.role ? '' : ' need'}" id="role">${ROLES.map(r => `<button type="button" data-role="${r[0]}" aria-pressed="${D.role === r[0]}">${r[1]}</button>`).join('')}</div>
         ${D.role ? '' : '<p class="why">90일 이착륙 횟수에 들어가므로 꼭 골라 주세요.</p>'}
@@ -1169,6 +1216,7 @@
       <div class="sec"><h3>IRR · 비고</h3><div class="grid">
         <div class="field"><label>IRR</label><input data-f="irregular" value="${esc(e.irregular)}" autocapitalize="characters" autocomplete="off"></div>
       </div><textarea data-f="remarks" rows="2" style="margin-top:8px" placeholder="비고">${esc(e.remarks)}</textarea></div>
+      </details>
       <div class="actions">
         ${D.fromPlan || D.isNew ? '<button type="button" class="btn" id="savePlan">예정으로 저장 (비행 전)</button>' : ''}
         ${D.isNew ? '' : `<button class="btn danger" id="edDelete">${e.planned ? '이 예정 비행 삭제' : '이 기록 삭제'}</button>`}
@@ -1345,7 +1393,9 @@
           : `야간은 ${S.settings.night === 'sunset' ? '일몰~일출' : '시민박명(−6°)'} 기준으로 항로를 따라 1분 단위로 계산합니다. 직접 고치면 그 값이 유지됩니다.`;
       $('calcHelp').style.color = probs.length ? 'var(--bad)' : miss.length ? 'var(--warn)' : '';
     }
-    $('edSave').disabled = missingFields().length > 0;
+    const missing = missingFields();
+    $('edSave').disabled = missing.length > 0;
+    if (missing.includes('T/O·L/D')) { const m = document.querySelector('details.edmore'); if (m) m.open = true; } // 접혀 있으면 펼쳐서 보이게
   }
 
   async function saveDraft() {
@@ -1401,6 +1451,10 @@
   });
   $('edSave').addEventListener('click', () => saveDraft().catch(err => toast('저장 실패: ' + err.message, 6000)));
   $('photoClose').addEventListener('click', () => $('photoDlg').close());
+  // + 메뉴: 하나 고르면 닫고, 바깥을 누르면 닫음
+  const addMenu = $('addMenu');
+  addMenu.querySelectorAll('.mi').forEach(el => el.addEventListener('click', () => setTimeout(() => { addMenu.open = false; }, 0)));
+  document.addEventListener('click', ev => { if (addMenu.open && !addMenu.contains(ev.target)) addMenu.open = false; });
   $('addManual').addEventListener('click', () => { D = newFlightDraft(); openEditor(); });
   $('addSim').addEventListener('click', () => {
     const c = L.careerAt(S.settings.careers, todayIn(S.settings.tz));
@@ -1583,6 +1637,36 @@
     return c;
   }
 
+  /**
+   * Check(SIM)·T/O & L/D 훈련(SIMULATOR) → 시뮬레이터 기록. 날짜마다 하나, id는 'sim-날짜'라 기기끼리 겹치지 않음.
+   * 회사 누계(AFLIS)의 최근 90일 SIM 이착륙 수를 그 기간 SIM 날짜에 나눠 넣음. 지운 것은 다시 만들지 않음
+   */
+  async function ensureSims() {
+    const st = S.settings, ids = new Set(S.entries.map(e => e.id));
+    const simDates = new Set(S.entries.filter(e => !e.deleted && e.isSimulator).map(e => e.logDate));
+    const src = new Map();
+    for (const x of st.checks || []) if (x.kind === 'SIM' && /^\d{4}-\d\d-\d\d$/.test(x.date)) src.set(x.date, { date: x.date, title: x.course, note: x.note, sims: x.sims });
+    for (const x of st.toTraining || []) if (/SIM/i.test(x.note || '') && /^\d{4}-\d\d-\d\d$/.test(x.date) && !src.has(x.date)) src.set(x.date, { date: x.date, title: x.course || 'T/O & L/D', note: x.note, sims: x.sims });
+    const all = [...src.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const snap = st.companySnap, rc = snap && snap.recent;
+    const since = snap && snap.asOf ? new Date(Date.parse(snap.asOf) - 89 * 86400000).toISOString().slice(0, 10) : null;
+    const recent = all.filter(x => since && x.date >= since && x.date <= snap.asOf && x.sims == null);
+    const share = (n, i) => Math.floor(n / recent.length) + (i >= recent.length - (n % recent.length) ? 1 : 0); // 나머지는 최근 것에
+    const out = [];
+    for (const x of all) {
+      if (ids.has('sim-' + x.date) || simDates.has(x.date)) continue;
+      const i = recent.indexOf(x);
+      const n = x.sims != null ? { to: +x.sims, ld: +x.sims, nto: 0, nld: 0 }
+        : rc && i >= 0 ? { to: share(rc.to.simDay + rc.to.simNight, i), ld: share(rc.ld.simDay + rc.ld.simNight, i), nto: share(rc.to.simNight, i), nld: share(rc.ld.simNight, i) }
+          : { to: 0, ld: 0, nto: 0, nld: 0 };
+      out.push(Object.assign(L.newEntry({ isSimulator: true, logDate: x.date, aircraftType: st.defaultType || 'A321', fstdType: 'FFS', flightNumber: x.title,
+        takeoffs: n.to, landings: n.ld, nightTakeoffs: n.nto, nightLandings: n.nld, block: 0, remarks: [x.title, x.note].filter(Boolean).join(' · '), source: 'companylog' }),
+        { id: 'sim-' + x.date, updatedAt: Date.now() }));
+    }
+    if (out.length) { await DB.putEntries(out); S.entries.push(...out); markDirty(); }
+    return out;
+  }
+
   /** PDF 글자 → 줄 (pdf.js는 처음 쓸 때만 불러옴) */
   async function readPdfLines(file) {
     if (!window.pdfjsLib) await loadScript('vendor/pdfjs/pdf.min.js');
@@ -1722,8 +1806,7 @@
         </tbody></table></div>` : ''}
       ${extra ? `<div class="sec" style="margin-top:12px"><h3>Check 현황 · T/O & L/D 훈련</h3>
         <p class="help" style="margin:0 0 6px">${CLS.pdf ? 'PDF' : '사진'}에서 읽은 줄입니다. 이미 있는 것은 빼 두었습니다. 칸을 눌러 고칠 수 있습니다.</p>
-        ${(CLS.checks || []).some(x => x.kind === 'SIM') ? `<label style="display:flex;gap:8px;align-items:flex-start;margin:0 0 8px"><input type="checkbox" id="clSim" checked style="width:20px;height:20px;min-height:0;flex:none;margin-top:2px">
-          <span>SIM Check를 <b>시뮬레이터 기록</b>으로도 넣기 — 90일 이착륙에 SIM이 들어갑니다.${summary && summary.recent ? ` 회사 기록의 최근 90일 SIM 이착륙(이륙 ${summary.recent.to.simDay + summary.recent.to.simNight} · 착륙 ${summary.recent.ld.simDay + summary.recent.ld.simNight})을 그 기간의 SIM 날짜에 나눠 넣습니다.` : ''} 시뮬레이터 시간은 모르므로 0:00입니다.</span></label>` : ''}
+        ${(CLS.checks || []).some(x => x.kind === 'SIM') ? `<p class="help" style="margin:0 0 8px"><span>SIM Check와 SIM 훈련은 <b>시뮬레이터 기록</b>으로도 들어가 90일 이착륙에 셉니다.${summary && summary.recent ? ` 회사 기록의 최근 90일 SIM 이착륙(이륙 ${summary.recent.to.simDay + summary.recent.to.simNight} · 착륙 ${summary.recent.ld.simDay + summary.recent.ld.simNight})을 그 기간의 SIM 날짜에 나눠 넣습니다.` : ''} 시뮬레이터 시간은 모르므로 0:00입니다.</span></p>` : ''}
         <table class="cl-table" style="min-width:0"><thead><tr><th>넣기</th><th>구분</th><th>Date</th><th>Course</th><th>SIM/RTE</th><th>Note</th></tr></thead><tbody>
         ${(CLS.checks || []).map((x, i) => `<tr class="${x.have ? 'dup' : ''}"><td><input type="checkbox" data-ck="${i}" data-k="use" ${x.have ? '' : 'checked'}></td><td>Check</td>
           <td><input type="text" data-ck="${i}" data-k="date" value="${esc(x.date)}" style="width:11ch"></td><td><input type="text" data-ck="${i}" data-k="course" value="${esc(x.course)}" style="width:24ch"></td>
@@ -1801,24 +1884,6 @@
     const nid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const newCk = (CLS.checks || []).map((_, i) => readX('data-ck', i)).filter(x => x && /^\d{4}-\d\d-\d\d$/.test(x.date) && x.course).map(x => Object.assign(x, { id: nid() }));
     const newTr = (CLS.training || []).map((_, i) => readX('data-tr', i)).filter(x => x && /^\d{4}-\d\d-\d\d$/.test(x.date)).map(x => ({ id: nid(), date: x.date, course: x.course || 'T/O & L/D', note: x.note }));
-    // SIM Check → 시뮬레이터 기록 (이미 같은 날 시뮬레이터 기록이 있으면 건너뜀)
-    const sims = [];
-    if ($('clSim') && $('clSim').checked) {
-      const haveSim = new Set(S.entries.filter(e => !e.deleted && e.isSimulator).map(e => e.logDate));
-      const ck = [...new Map((CLS.checks || []).filter(x => x.kind === 'SIM' && /^\d{4}-\d\d-\d\d$/.test(x.date)).map(x => [x.date, x])).values()].sort((a, b) => a.date.localeCompare(b.date));
-      const sm = CLS.summary || {}, rc = sm.recent;
-      const since = sm.asOf ? new Date(Date.parse(sm.asOf) - 89 * 86400000).toISOString().slice(0, 10) : null;
-      const recent = ck.filter(x => since && x.date >= since && x.date <= sm.asOf);
-      const share = (n, i) => Math.floor(n / recent.length) + (i >= recent.length - (n % recent.length) ? 1 : 0); // 나머지는 최근 것에
-      for (const x of ck) {
-        if (haveSim.has(x.date)) continue;
-        const i = recent.indexOf(x);
-        const cnt = rc && i >= 0 ? { to: share(rc.to.simDay + rc.to.simNight, i), ld: share(rc.ld.simDay + rc.ld.simNight, i), nto: share(rc.to.simNight, i), nld: share(rc.ld.simNight, i) } : { to: 0, ld: 0, nto: 0, nld: 0 };
-        sims.push(Object.assign(L.newEntry({ isSimulator: true, logDate: x.date, aircraftType: S.settings.defaultType || 'A321', fstdType: 'FFS', flightNumber: x.course,
-          takeoffs: cnt.to, landings: cnt.ld, nightTakeoffs: cnt.nto, nightLandings: cnt.nld, block: 0, fstd: 0, remarks: [x.course, x.note].filter(Boolean).join(' · '), source: 'companylog' }), { updatedAt: Date.now() }));
-      }
-      list.push(...sims);
-    }
     await DB.putEntries(list);
     for (const e of list) { const i = S.entries.findIndex(x => x.id === e.id); if (i >= 0) S.entries[i] = e; else S.entries.push(e); }
     const basisOn = $('clBasis') && $('clBasis').checked;
@@ -1846,10 +1911,11 @@
     if (basisOn && patch.companySnap) patch.carry = companyCarry(patch.companySnap);
     else if (basisOn && S.settings.companySnap) patch.carry = companyCarry(S.settings.companySnap);
     if (Object.keys(patch).length) await saveSettings(patch);
+    const sims = await ensureSims();
     $('clDlg').close();
     LV.tab = 'rec'; saveLV();
     render(true);
-    const nAdd = list.length - nUpd - sims.length;
+    const nAdd = list.length - nUpd;
     toast(['회사 로그에서', nAdd ? `${nAdd}건 추가` : '', nUpd ? `${nUpd}건 고침` : '', !list.length ? '바뀐 기록 없음' : '',
       newCk.length + newTr.length ? `Check·훈련 ${newCk.length + newTr.length}건` : '', sims.length ? `시뮬레이터 ${sims.length}건` : '', basisOn ? '누계를 회사 기준으로 맞춤' : carryOn ? '이월 누계 맞춤' : ''].filter(Boolean).join(' · '), 6000);
     markDirty();
@@ -2007,6 +2073,7 @@
       S.settings = Object.assign({}, DEFAULT_SETTINGS, rs);
       airports = L.airportDB(S.settings.airports);
       await DB.set('settings', S.settings);
+      if ((await ensureSims()).length) m.changed++;
     } else if (!rs && backup.carryForward && !(S.settings.carry && S.settings.carry.total)) {
       S.settings.carry = Object.assign({}, DEFAULT_SETTINGS.carry, backup.carryForward);
       await DB.set('settings', S.settings);
@@ -2036,30 +2103,36 @@
   /** "구글과" / "iCloud와" / "구글·iCloud와" — 마지막 이름에 맞는 조사 */
   const withJosa = on => on.map(t => TARGET_NAME[t]).join('·') + (on[on.length - 1] === 'google' ? '과' : '와');
 
+  /** 머리줄 동기화 표시: 버튼 안에 색 점 + 한 단어, 긴 설명은 넓은 화면에서만 옆에 (휴대폰에서 한 줄로) */
   function renderSync() {
-    const dot = $('syncDot'), text = $('syncText'), btn = $('syncBtn');
+    const dot = $('syncDot'), text = $('syncText'), btn = $('syncBtn'), short = $('syncShort');
     const pending = !S.sync.lastSync || S.entries.some(e => (e.updatedAt || 0) > S.sync.lastSync) || (S.settings.updatedAt || 0) > S.sync.lastSync;
     const on = linked(), names = on.map(t => TARGET_NAME[t]).join('·');
-    dot.className = 'dot';
-    if (S.syncing) { text.textContent = '동기화 중…'; btn.hidden = true; return; }
-    btn.hidden = false;
-    if (!navigator.onLine) { dot.classList.add('warn'); text.textContent = pending ? '오프라인 · 이 기기에 저장됨' : '오프라인'; btn.hidden = true; }
+    let cls = '', long = '', word = '', act = '';
+    if (S.syncing) { long = '동기화 중…'; word = '동기화 중'; }
+    else if (!navigator.onLine) { cls = 'warn'; long = pending ? '오프라인 · 이 기기에 저장됨' : '오프라인'; word = '오프라인'; }
     else if (!on.length && S.sync.idriveSavedAt != null) {
       const n = idriveChanges();
-      dot.classList.add(n ? 'warn' : 'ok');
-      text.textContent = n ? `iCloud 파일에 저장 필요 (${n}건)` : 'iCloud 파일과 맞춤';
-      btn.textContent = 'iCloud 파일 맞추기';
+      cls = n ? 'warn' : 'ok';
+      long = n ? `iCloud 파일에 저장 필요 (${n}건)` : 'iCloud 파일과 맞춤';
+      word = n ? 'iCloud 저장' : '맞춤'; act = 'iCloud 파일 맞추기';
     } else if (!on.length) {
       const was = S.sync.fileId || S.sync.icloud;
-      if (was) dot.classList.add('warn');
-      text.textContent = was ? '동기화 연결 끊김' : '이 기기에만 저장됨';
-      btn.textContent = S.sync.fileId && !ICLOUD.configured() ? '다시 연결' : '동기화 연결';
-    } else if (S.sync.error) { dot.classList.add('bad'); text.textContent = '동기화 일부 실패'; btn.textContent = '다시 시도'; }
+      if (was) cls = 'warn';
+      long = was ? '동기화 연결 끊김' : '이 기기에만 저장됨';
+      word = was ? '다시 연결' : '동기화 연결'; act = word;
+    } else if (S.sync.error) { cls = 'bad'; long = '동기화 일부 실패: ' + S.sync.error; word = '다시 시도'; act = word; }
     else {
-      dot.classList.add(pending ? 'warn' : 'ok');
-      text.textContent = pending ? `${names} 동기화 대기` : `${withJosa(on)} 맞춤 ` + (S.sync.lastSync ? new Date(S.sync.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '');
-      btn.textContent = '지금 동기화';
+      cls = pending ? 'warn' : 'ok';
+      long = pending ? `${names} 동기화 대기` : `${withJosa(on)} 맞춤 ` + (S.sync.lastSync ? new Date(S.sync.lastSync).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '');
+      word = pending ? '대기' : '맞춤'; act = '지금 동기화';
     }
+    dot.className = 'dot' + (cls ? ' ' + cls : '');
+    text.textContent = long;
+    short.textContent = word;
+    btn.disabled = S.syncing || !navigator.onLine;
+    btn.title = long + (act ? ' — 눌러서 ' + act : '');
+    btn.setAttribute('aria-label', btn.title);
   }
 
   let syncTimer = 0;
@@ -2253,13 +2326,14 @@
     } catch (err) {
       toast('저장소를 열 수 없습니다: ' + err.message, 8000);
     }
+    await ensureSims().catch(() => []);
     render();
     DB.persist();
     if (DRIVE.signedIn() && navigator.onLine) sync(false);
     startICloud(); // 로그인돼 있으면 onChange → 자동 동기화
     // 새로 고침: 새 버전이 있는지 확인하고 다시 불러옴 (기록은 이 기기 저장소에 그대로)
     $('reloadBtn').title = `새로 고침 (지금 v${window.LOGBOOK_VERSION})`;
-    $('reloadBtn').textContent = `↻ v${window.LOGBOOK_VERSION}`;
+    $('reloadBtn').setAttribute('aria-label', `새로 고침 (지금 v${window.LOGBOOK_VERSION})`);
     $('reloadBtn').addEventListener('click', async () => {
       if (S.syncing) return toast('동기화가 끝나면 다시 눌러 주세요.');
       busy(true, '최신 버전 확인 중…');
