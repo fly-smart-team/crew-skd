@@ -6,11 +6,11 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.8'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.9'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
-    showFaa: false, airline: 'KE', prevAirline: 'OZ', airlineSince: '2026-12-17', regPrefix: 'HL',
+    showFaa: false, actualNightFrom: '2026-12-01', airline: 'KE', prevAirline: 'OZ', airlineSince: '2026-12-17', regPrefix: 'HL',
     carry: { asOf: '' }, airports: [], aircraft: [], careers: [], profile: {}, print: {}, savedFilters: [], checks: [], toTraining: [], updatedAt: 0
   };
   // [키, 이름, 이륙, 착륙, 그때 정할 역할(fn)] — CRZ·Observer는 이착륙 없이 역할도 바뀜
@@ -678,6 +678,7 @@
         <div class="field"><label for="sTz">회사 양식 날짜 기준</label>${selectHtml('sTz', [['Asia/Seoul', '한국 시간'], ['UTC', 'UTC']], st.tz)}</div>
         <div class="field"><label for="sSched">MONTHLY SKD의 STD·STA 시각 기준 (Crew Roster는 자동으로 현지 시각)</label>${selectHtml('sSched', [['Asia/Seoul', '한국 시간'], ['UTC', 'UTC']], st.schedTz || 'Asia/Seoul')}</div>
         <div class="field"><label for="sNight">야간 시간 기준</label>${selectHtml('sNight', [['civil', '시민박명 (ICAO·FAA 기록 기준)'], ['sunset', '일몰 ~ 일출']], st.night)}</div>
+        <div class="field"><label for="sRealNight">이 날부터는 회사 N/T 대신 실제 야간 계산</label><input type="date" id="sRealNight" value="${esc(st.actualNightFrom || '')}"></div>
         <div class="field"><label for="sIfr">IFR 시간 (ICAO 10번 칸)</label>${selectHtml('sIfr', [['block', '블록시간과 같게'], ['flight', '비행시간(OFF→ON)과 같게'], ['manual', '직접 입력']], st.ifrRule)}</div>
         <div class="field"><label for="sInst">실계기 (회사 I/T·FAA Actual)</label>${selectHtml('sInst', [['flight2', '비행시간 − 2분 (회사 로그북과 같음)'], ['flight', '비행시간(OFF→ON)과 같게'], ['block', '블록시간과 같게'], ['manual', '직접 입력']], st.instrumentRule)}</div>
         <div class="field"><label for="sShowFaa">요약의 FAA 최근 비행 요건 (야간 90일 · 계기 6개월)</label>${selectHtml('sShowFaa', [['0', '숨기기'], ['1', '보이기']], st.showFaa ? '1' : '0')}</div>
@@ -760,6 +761,7 @@
     $('sType').addEventListener('change', ev => saveSettings({ defaultType: ev.target.value.trim().toUpperCase() }));
     $('sTz').addEventListener('change', ev => saveSettings({ tz: ev.target.value }));
     $('sNight').addEventListener('change', ev => saveSettings({ night: ev.target.value }));
+    $('sRealNight').addEventListener('change', async ev => { await saveSettings({ actualNightFrom: ev.target.value }); if (await recomputeRealNight()) toast('기준일 뒤 회사 로그 기록의 야간 시간을 실제 값으로 다시 계산했습니다.'); });
     $('sSched').addEventListener('change', ev => saveSettings({ schedTz: ev.target.value }));
     $('sIfr').addEventListener('change', ev => saveSettings({ ifrRule: ev.target.value }));
     $('sInst').addEventListener('change', ev => saveSettings({ instrumentRule: ev.target.value }));
@@ -1782,6 +1784,26 @@
     return gone.length;
   }
 
+  /** 이 날부터의 비행은 회사 N/T를 쓰지 않고 실제 야간(항로·태양 고도)으로 — 설정 › 계산 규칙 */
+  const realNight = date => !!S.settings.actualNightFrom && !!date && date >= S.settings.actualNightFrom;
+
+  /** 기준일 뒤인데 회사 N/T가 그대로 들어간 기록 → 실제 야간으로 (직접 고친 값은 건드리지 않음) */
+  async function recomputeRealNight() {
+    const fix = [];
+    for (const e of S.entries) {
+      if (e.deleted || e.planned || e.isSimulator || e.source !== 'companylog' || !e.nightManual || !realNight(e.logDate) || e.realNight) continue;
+      const o = airports.get(e.origin), d = airports.get(e.destination);
+      if (!o || !d || e.out == null || e.in == null) continue;
+      fix.push(Object.assign({}, e, { night: L.nightTime(e, o, d, S.settings.night || 'civil').minutes, nightManual: false, realNight: true, updatedAt: Date.now() }));
+    }
+    if (!fix.length) return 0;
+    await DB.putEntries(fix);
+    const byId = new Map(fix.map(x => [x.id, x]));
+    S.entries = S.entries.map(e => byId.get(e.id) || e);
+    markDirty();
+    return fix.length;
+  }
+
   /** PDF 글자 → 줄 (pdf.js는 처음 쓸 때만 불러옴) */
   async function readPdfLines(file) {
     if (!window.pdfjsLib) await loadScript('vendor/pdfjs/pdf.min.js');
@@ -1822,13 +1844,13 @@
       r.dup = ex; r.plan = ex ? null : pick(near.filter(e => e.planned)) || null;
       if (r.plan) used.add(r.plan.id);
       r.same = ex ? Math.abs((ex.block || 0) - (r.block || 0)) <= 1 && Math.abs((ex.flight || 0) - (r.flight || 0)) <= 1
-        && Math.abs((ex.night || 0) - (r.night || 0)) <= 1 && Math.abs((ex.instrument || 0) - (r.instrument || 0)) <= 1
+        && (realNight(r.logDate) || Math.abs((ex.night || 0) - (r.night || 0)) <= 1) && Math.abs((ex.instrument || 0) - (r.instrument || 0)) <= 1
         && (ex.takeoffs > 0) === !!r.takeoff && (ex.landings > 0) === !!r.landing && (ex.registration || '') === normReg(r.registration)
         && (!r.fn || L.fnOf(ex) === r.fn) && ex.flightNumber === normFlight(r.flightNumber, r.logDate) : false;
       r.diff = ex && !r.same ? [
         Math.abs((ex.block || 0) - (r.block || 0)) > 1 ? `Block ${hm(ex.block)}→${hm(r.block)}` : '',
         Math.abs((ex.flight || 0) - (r.flight || 0)) > 1 ? `T/S ${hm(ex.flight)}→${hm(r.flight)}` : '',
-        Math.abs((ex.night || 0) - (r.night || 0)) > 1 ? `N/T ${hm(ex.night)}→${hm(r.night)}` : '',
+        !realNight(r.logDate) && Math.abs((ex.night || 0) - (r.night || 0)) > 1 ? `N/T ${hm(ex.night)}→${hm(r.night)}` : '',
         Math.abs((ex.instrument || 0) - (r.instrument || 0)) > 1 ? `I/T ${hm(ex.instrument)}→${hm(r.instrument)}` : '',
         (ex.takeoffs > 0) !== !!r.takeoff || (ex.landings > 0) !== !!r.landing ? 'T/O·L/D' : '',
         (ex.registration || '') !== normReg(r.registration) ? `HL ${ex.registration || '—'}→${normReg(r.registration)}` : '',
@@ -1997,6 +2019,12 @@
     let nUpd = 0;
     const list = picked.map(r => {
       const e = CL.rowToEntry(r, Object.assign({}, opts, { airline: airlineFor(r.logDate) }));
+      if (realNight(e.logDate)) { // 회사 N/T는 쓰지 않고 실제 야간 시간으로
+        const o = airports.get(e.origin), d = airports.get(e.destination);
+        const keep = r.act === 'update' && r.dup && r.dup.nightManual && r.dup.source !== 'companylog'; // 내가 직접 고친 값은 그대로
+        if (keep) Object.assign(e, { night: r.dup.night, nightManual: true });
+        else if (o && d && e.out != null && e.in != null) { e.night = L.nightTime(e, o, d, S.settings.night || 'civil').minutes; e.nightManual = false; }
+      }
       const base = r.act === 'update' ? r.dup : r.act === 'add' && !r.dup ? r.plan : null;
       if (base) {
         // 이 기기에만 있는 정보(함께 탄 사람, 접근, 메모, 사진, 편명 표기)는 그대로 두고 시각·시간만 회사 로그 값으로
@@ -2463,6 +2491,7 @@
     }
     await ensureSims().catch(() => []);
     await dropDuplicatePlans().catch(() => 0);
+    await recomputeRealNight().catch(() => 0);
     render();
     DB.persist();
     if (DRIVE.signedIn() && navigator.onLine) sync(false);
