@@ -724,12 +724,18 @@
     const total = Math.round((times.in - times.out) / MIN);
     const dark = (ms, p) => sunElevation(ms, p.lat, p.lon) < thr;
     let night = 0;
+    const spans = []; // 야간인 구간 [{from, to, fromLon, toLon}] — 입력 화면에 "야간 17:22부터" 처럼 보여 주려고
     for (let i = 0; i < total; i++) {
-      const ms = times.out + i * MIN + 30000;
+      const t0 = times.out + i * MIN, ms = t0 + 30000;
       const p = ms <= off ? origin : ms >= on ? dest : greatCircle(origin, dest, (ms - off) / (on - off));
-      if (dark(ms, p)) night++;
+      if (dark(ms, p)) {
+        night++;
+        const last = spans[spans.length - 1];
+        if (last && last.to === t0) { last.to = t0 + MIN; last.toLat = p.lat; last.toLon = p.lon; }
+        else spans.push({ from: t0, to: t0 + MIN, fromLat: p.lat, fromLon: p.lon, toLat: p.lat, toLon: p.lon });
+      }
     }
-    return { minutes: night, takeoffNight: dark(off, origin), landingNight: dark(on, dest) };
+    return { minutes: night, takeoffNight: dark(off, origin), landingNight: dark(on, dest), spans, threshold: thr };
   }
 
   /* ===================== 로그북 기록 ===================== */

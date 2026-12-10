@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.9'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.10'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1311,7 +1311,7 @@
         <div class="field"><label>체공</label><label style="display:inline-flex;gap:6px;align-items:center;min-height:42px"><input type="checkbox" data-chk="holding" ${e.holding ? 'checked' : ''} style="width:auto;min-height:0"> 체공(Holding) 함</label></div>
       </div><p class="help" style="margin-bottom:0">VISUAL은 계기 접근이 아니라서 FAA 계기 6개월 요건과 계기 접근 누계에 세지 않습니다.</p></div>
       <div class="sec"><h3>시간</h3><div class="calc">
-        <div class="field"><label>야간 (N/T) <button type="button" class="btn sm" id="nightAuto" hidden>자동</button></label><input id="nightIn" class="mono" inputmode="numeric"></div>
+        <div class="field"><label>야간 (N/T) <button type="button" class="btn sm" id="nightAuto" hidden>자동</button></label><input id="nightIn" class="mono" inputmode="numeric"><small class="night-note" id="nightNote"></small></div>
         <div class="field"><label>실계기 (I/T) <button type="button" class="btn sm" id="instAuto" hidden>자동</button></label><input id="instIn" class="mono" inputmode="numeric"></div>
         <div class="field"><label>IFR <button type="button" class="btn sm" id="ifrAuto" hidden>자동</button></label><input id="ifrIn" class="mono" inputmode="numeric"></div>
       </div><p class="help" id="calcHelp"></p></div>
@@ -1351,6 +1351,28 @@
     const [code, num] = splitFlightId(e.flightNumber);
     return `<span class="m-fid"><input class="m-in m-code" id="fnCode" value="${esc(code || airlineFor(e.logDate || todayIn(S.settings.tz)))}" maxlength="3" placeholder="KE" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="호출부호 (항공사 코드)">`
       + `<input class="m-in m-num" id="fnNum" value="${esc(num)}" maxlength="6" placeholder="731" inputmode="numeric" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="편명 숫자"></span>`;
+  }
+
+  /**
+   * 야간 칸 아래 설명: "야간 08:22Z부터 (한국 17:22) · 도착까지" 처럼 그 비행에서 야간이 시작·끝난 시각.
+   * 비행기 위치의 태양 고도로 판정하므로 출발·도착 공항의 해 지는 시각과 다를 수 있음
+   */
+  function nightNote(e) {
+    const o = airports.get(e.origin), d = airports.get(e.destination);
+    if (e.out == null || e.in == null || !o || !d) return '';
+    const r = L.nightTime(e, o, d, S.settings.night || 'civil');
+    const z = ms => L.zulu(ms).replace(/(\d\d)(\d\d)/, '$1:$2') + 'Z';
+    const k = ms => { const t = new Date(ms + 9 * 3600000); return `${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`; };
+    const rule = S.settings.night === 'sunset' ? '일몰~일출' : '해 −6° 시민박명';
+    const manual = e.nightManual ? ` · 지금 칸은 직접 넣은 값 (계산 ${L.hmm(r.minutes)})` : '';
+    if (!r.spans.length) return `야간 없음 (${rule} 기준)${manual}`;
+    if (r.minutes >= Math.round((e.in - e.out) / MIN)) return `전 구간 야간 (${rule} 기준)${manual}`;
+    const parts = r.spans.map(x => {
+      const a = x.from <= e.out ? '출발부터' : `${z(x.from)}(한국 ${k(x.from)})부터`;
+      const b = x.to >= e.in ? '도착까지' : `${z(x.to)}(한국 ${k(x.to)})까지`;
+      return `${a} ${b}`;
+    });
+    return `야간 ${parts.join(', ')} · ${rule} 기준, 비행기 위치에서 판정${manual}`;
   }
 
   function bindEditor() {
@@ -1471,6 +1493,7 @@
       $('flightNote').textContent = hasOffOn ? '' : 'T/S (OFF·ON 없이 직접)';
       const ni = $('nightIn'), ii = $('instIn'), fi = $('ifrIn');
       if (document.activeElement !== ni) ni.value = L.hmm(e.night);
+      $('nightNote').textContent = nightNote(e);
       if (document.activeElement !== ii) ii.value = L.hmm(e.instrument);
       if (document.activeElement !== fi) fi.value = L.hmm(e.ifr != null ? e.ifr : e.block);
       $('ifrAuto').hidden = !e.ifrManual;
