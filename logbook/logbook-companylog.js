@@ -475,6 +475,53 @@
     };
   }
 
+  /* ---------- 대한항공 Flight Log Report (Flight Voyage Record Detail PDF) ---------- */
+
+  const KE_ROW = /^(20\d\d)-(\d\d)-(\d\d)\s+(\S+)\s+(\S+)\s+([A-Z0-9]{2})(\d{1,4})([A-Z]?)\s+([A-Z]{3})\s+([A-Z]{3})\s+(\S+)\s+(\d\d):(\d\d)\s+(\d\d):(\d\d)\s+(\d+:\d\d)\s+(\d+:\d\d)\s+(\d+:\d\d)\s+(\d+:\d\d)\s+(\d+:\d\d)\s+([YN])\s+([YN])(?:\s+([YN]))?\s*$/;
+  const isKeReport = lines => lines.some(l => /Flight Log Report/i.test(l.text)) && lines.some(l => KE_ROW.test(l.text));
+
+  /** 그 시각(UTC)의 그 시간대 날짜 'YYYY-MM-DD' */
+  const localDate = (ms, tz) => {
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms)); }
+    catch (e) { return new Date(ms + 9 * 3600000).toISOString().slice(0, 10); }
+  };
+
+  /**
+   * 대한항공 Flight Log Report: Flight Date(SLT) · HL No · A/C(회사 기종 코드) · FLT No · DEP · ARR · Duty Code ·
+   * RO(GMT) · RI(GMT) · BT · Company Time · Molit Time · Night · INST · T/O · L/D · A/L.
+   * RO·RI는 시각만 있으므로 출발지 현지 날짜가 Flight Date가 되는 UTC 날짜를 고름. T/S 칸은 없음(INST + 2분으로 추정, 비교에는 안 씀)
+   */
+  function parseKeReport(lines, opts) {
+    opts = opts || {};
+    const db = opts.airports || L.airportDB();
+    const hm = t => { const m = /^(\d+):(\d\d)$/.exec(t); return m ? +m[1] * 60 + +m[2] : 0; };
+    const rows = [];
+    for (const l of lines) {
+      const m = KE_ROW.exec(l.text);
+      if (!m) continue;
+      const [, Y, Mo, Dd, hl, ac, pre, num, suf, dep, arr, duty, roH, roM, riH, riM, bt, ct, mt, night, inst, to, ld, al] = m;
+      const logDate = `${Y}-${Mo}-${Dd}`, o = db.get(dep), d = db.get(arr), block = hm(bt);
+      // RO의 UTC 날짜: 하루 앞·그날·하루 뒤 중 출발지 현지 날짜가 Flight Date인 것
+      const base = Date.UTC(+Y, +Mo - 1, +Dd, +roH, +roM);
+      let out = base;
+      for (const k of [0, -1, 1]) { const ms = base + k * 86400000; if (localDate(ms, o && o.tz) === logDate) { out = ms; break; } }
+      const issues = [];
+      if (hm(ct) !== block || hm(mt) !== block) issues.push(`BT ${bt} · Company ${ct} · Molit ${mt}가 서로 다름`);
+      if (!o || !d) issues.push(`공항 목록에 없음: ${[!o ? dep : '', !d ? arr : ''].filter(Boolean).join(', ')}`);
+      const ins = hm(inst);
+      rows.push({
+        logDate, registration: hl, acCode: ac, aircraftType: (L.AIRCRAFT_ALIASES && L.AIRCRAFT_ALIASES[ac]) || ac,
+        flightNumber: num + (suf && suf !== 'Z' ? suf : ''), keFlt: pre + num + suf, origin: dep, destination: arr, irregular: '',
+        duty: duty.toUpperCase(), out, in: out + block * MIN, block, flight: ins ? Math.min(block, ins + 2) : null, noTS: true,
+        night: hm(night), instrument: ins, takeoff: to === 'Y', landing: ld === 'Y', autoland: al === 'Y',
+        issues, ok: issues.length === 0 || /공항/.test(issues[0]) && issues.length === 1, exact: true, text: l.text
+      });
+    }
+    const hd = lines.map(l => /Flight Log Report\s+(.+?)\s*\|\s*(\d+)\s*\|\s*(\S+)\s*\|\s*(\S+)/i.exec(l.text)).find(Boolean);
+    const header = hd ? { name: hd[1].trim(), empNo: hd[2], fleet: hd[3], duty: hd[4] } : null;
+    return { rows, summary: {}, checks: [], training: [], header, edgeWarning: false, pdf: true, ke: true };
+  }
+
   /**
    * pdf.js 글자 조각 → 줄. pages: [[{ str, x, y, w, h }]] (x·y는 PDF 좌표, y는 아래에서 위로)
    * 같은 높이의 조각을 한 줄로, 가까운 조각을 한 낱말로 묶음
@@ -510,5 +557,5 @@
     return out;
   }
 
-  return { clockCands, splitDurations, parseRow, parseCompanyLog, parsePdfLog, linesFromPdfItems, dutyFn, dutyInfo, resolveDuty, rowToEntry, carryFromSummary };
+  return { clockCands, splitDurations, parseRow, parseCompanyLog, parsePdfLog, isKeReport, parseKeReport, linesFromPdfItems, dutyFn, dutyInfo, resolveDuty, rowToEntry, carryFromSummary };
 });

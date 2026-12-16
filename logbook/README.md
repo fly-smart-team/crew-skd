@@ -87,6 +87,12 @@ iPad Safari에서 열어 **홈 화면에 추가**해 쓰는 웹앱(PWA)이라 �
 - 날짜는 회사 로그 날짜를 그대로 씁니다. 다시 가져오면 같은 비행은 건너뛰고, 다른 것만 고치기로 골라 둡니다.
 - 글자가 없는(스캔한) PDF는 읽을 수 없으니 사진으로 가져오세요.
 
+## 대한항공 Flight Log Report PDF 가져오기
+
+**+ › 회사 로그 가져오기**에서 대한항공 Flight Voyage Record Detail PDF를 고르면 자동으로 알아봅니다(가로로 돌려 놓은 PDF도 읽음).
+RO·RI는 시각만 있어서 출발지 현지 날짜가 Flight Date가 되도록 UTC 날짜를 정하고, RI = RO + BT입니다. T/S 칸이 없어 이미 있는 기록의 T/S는 그대로 두고,
+새 기록은 INST + 2분으로 넣습니다. 회사 기종 코드(2QA·2QB·32A)는 등록부호별로 기억해 출력에 씁니다. 머리말의 이름·사번·기종은 출력 제목줄에 씁니다.
+
 ## 회사 Flight Log 사진으로 가져오기
 
 > **이미 있는 기록을 사진으로 고칠 때**(예: 11월 회사 로그 사진으로 내 11월 기록 점검): 사진으로는 **시각(R/O·R/I·Block·T/S)만** 고칩니다.
@@ -147,7 +153,8 @@ iPad Safari에서 열어 **홈 화면에 추가**해 쓰는 웹앱(PWA)이라 �
 |---|---|---|
 | ICAO / EASA (AMC1 FCL.050) | 1 날짜 · 2 출발 · 3 도착 · 4 항공기 · 5 1인 조종 SE/ME · 6 다인 조종 · 7 총 시간 · 8 기장 이름 · 9 주/야간 착륙 · 10 야간/IFR · 11 PIC/Co-pilot/Dual/Instructor · 12 FSTD · 13 비고 | 시각 UTC, 시:분, 일/월/연 |
 | FAA (14 CFR 61.51) | 날짜 · 기종/등록 · 출발/도착 · 비고 · 계기 접근 · 주/야간 착륙 · 종류·등급 · 다발 · 터빈 · 야외 · 야간 · 실계기/모의계기 · FFS/FTD · Dual · PIC · SIC · 교관 · 총 시간 | 10진수 시간 |
-| 회사 Flight Log | 회사 AFLIS 출력물과 같은 **A4 세로** 문서: 머리말(항공사 · Flight Log · 쪽 n/N, Name · Empno · A/C · Duty · Nationality) · Flight Summary(이번 달 · Deadhead 포함) · Recent 90 days · Flight Log 표(편명 숫자, HL 숫자, IATA 구간, Duty 코드) · Recent Checks · T/O & L/D Training · AFLIS 기준일. 줄 높이는 회사 출력물에 맞춘 mm 값이고, 쪽이 넘어가면 머리말과 표 머리를 다시 찍습니다 | 시:분 |
+| 회사 Flight Log Report (대한항공) | 회사 PDF(Flight Voyage Record Detail)와 같은 **A4 가로**: 회색 제목줄(Flight Log Report · 이름 · 사번 · 기종 · 직책), Flight Date(SLT) · HL No · A/C(회사 기종 코드) · FLT No(아시아나 편은 KE…Z) · DEP · ARR · Duty Code · RO/RI(GMT) · BT · Company Time · Molit Time · Night · INST · T/O · L/D · A/L, 첫 쪽 26줄 · 다음 쪽 28줄 | 시:분(두 자리) |
+| 회사 Flight Log (아시아나, 예전) | 회사 AFLIS 출력물과 같은 **A4 세로** 문서: 머리말(항공사 · Flight Log · 쪽 n/N, Name · Empno · A/C · Duty · Nationality) · Flight Summary(이번 달 · Deadhead 포함) · Recent 90 days · Flight Log 표(편명 숫자, HL 숫자, IATA 구간, Duty 코드) · Recent Checks · T/O & L/D Training · AFLIS 기준일. 줄 높이는 회사 출력물에 맞춘 mm 값이고, 쪽이 넘어가면 머리말과 표 머리를 다시 찍습니다 | 시:분 |
 
 - 페이지마다 **이 페이지 합계 / 이전 페이지까지 / 누계**와 서명란이 들어갑니다. 첫 페이지의 "이전 페이지까지"는 이월 누계 + 출력 시작일 이전 기록입니다.
 - PICUS는 ICAO 양식에서 PIC 칸(비고에 PICUS), FAA 양식에서 SIC 칸에 들어갑니다. 교관 시간은 PIC 시간과 함께 Instructor 칸에도 들어갑니다.

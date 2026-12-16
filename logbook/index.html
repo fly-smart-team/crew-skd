@@ -284,6 +284,17 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .lb-page table.co th{background:#eef1f5}
 .lb-page .co-note{color:#333}
 .co-page{min-width:0}
+/* 대한항공 Flight Log Report — 회사 PDF(Flight Voyage Record Detail)와 같은 모양, A4 가로 */
+.kdoc{width:297mm;height:210mm;box-sizing:border-box;padding:7mm 7mm 6mm;margin:0 auto 16px;background:#fff;color:#000;overflow:hidden;font-family:Arial,"Liberation Sans",Helvetica,"IBM Plex Sans KR",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.kr{border-collapse:collapse;width:100%;table-layout:fixed}
+.kr th,.kr td{border:.2mm solid #c4c4c4;height:6.6mm;padding:0 1.6mm;font-size:7.6pt;line-height:1.1;white-space:nowrap;overflow:hidden;vertical-align:middle}
+.kr td{text-align:left;font-weight:400}
+.kr-head th{background:#d4d4d4;font-weight:400;text-align:center;height:8.4mm;white-space:normal;line-height:1.05;border-color:#bdbdbd}
+.kr-title th{background:#d4d4d4;height:7.4mm;border-color:#d4d4d4}
+.kr-t{text-align:center;font-size:11.5pt;font-weight:700}
+.kr-who{text-align:left;font-size:7.8pt;font-weight:700;padding-left:4mm}
+@media screen and (max-width:700px){.print-area .kdoc{zoom:.31}}
+@media screen and (min-width:701px) and (max-width:1180px){.print-area .kdoc{zoom:.66}}
 /* 회사 Flight Log — 회사 AFLIS 출력과 같은 A4 세로 문서 (회사 출력물 사진에서 잰 mm). 높이는 app.js drawCompanyDoc의 값과 같게 */
 .cdoc{width:210mm;height:297mm;box-sizing:border-box;padding:9mm 11mm 10mm;margin:0 auto 16px;background:#fff;color:#000;overflow:hidden;font-family:"IBM Plex Sans KR","Malgun Gothic",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .cdoc table{border-collapse:collapse;width:100%;table-layout:fixed}
@@ -322,6 +333,8 @@ table.co td.co-empty{color:var(--mute);text-align:center}
   .print-area{overflow:visible;margin:0}
   .lb-page{min-width:0;margin:0;padding:0;border-radius:0;page-break-after:always;break-after:page;zoom:1}
   .cdoc{margin:0;zoom:1;page-break-after:always;break-after:page}
+  .kdoc{margin:0;zoom:1;page-break-after:always;break-after:page}
+  .kdoc:last-child{page-break-after:auto;break-after:auto}
   .cdoc:last-child{page-break-after:auto;break-after:auto}
   .lb-page:last-child{page-break-after:auto;break-after:auto}
 }

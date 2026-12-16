@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.10'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.11'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -595,6 +595,7 @@
           ${field('pEmployer', '소속', pf.employer)}
           ${field('pEmpNo', '사번', pf.empNo)}
           ${field('pNation', '국적', pf.nationality, 'placeholder="KOR"')}
+          ${field('pEmpNoKe', '사번 (대한항공)', pf.empNoKe, 'inputmode="numeric" placeholder="1009725"')}
           ${field('sAirline', '호출부호 (항공사 코드)', st.airline, 'autocapitalize="characters" maxlength="3" placeholder="KE"')}
           ${field('sPrevAirline', '이전 호출부호 (아래 날짜 전 비행)', st.prevAirline || '', 'autocapitalize="characters" maxlength="3" placeholder="OZ"')}
           <div class="field"><label for="sAirlineSince">호출부호를 바꾼 날</label><input type="date" id="sAirlineSince" value="${esc(st.airlineSince || '')}"></div>
@@ -725,7 +726,7 @@
     });
 
     // 조종사 정보
-    for (const [id, key] of [['pName', 'name'], ['pNameEn', 'nameEn'], ['pLicense', 'license'], ['pEmployer', 'employer'], ['pEmpNo', 'empNo'], ['pNation', 'nationality']]) {
+    for (const [id, key] of [['pName', 'name'], ['pNameEn', 'nameEn'], ['pLicense', 'license'], ['pEmployer', 'employer'], ['pEmpNo', 'empNo'], ['pNation', 'nationality'], ['pEmpNoKe', 'empNoKe']]) {
       $(id).addEventListener('change', ev => saveSettings({ profile: Object.assign({}, S.settings.profile, { [key]: ev.target.value.trim() }) }));
     }
     // 경력 단계
@@ -828,7 +829,7 @@
 
   function renderPrint() {
     const st = S.settings, po = Object.assign({ format: 'icao', rowsPerPage: 15, from: '', through: '' }, st.print || {});
-    const fmtOpts = Object.entries(L.FORMATS).map(([k, f]) => [k, f.name]);
+    const fmtOpts = Object.entries(L.FORMATS).map(([k, f]) => [k, k === 'company' ? '회사 Flight Log Report (대한항공)' : f.name]).concat([['company_oz', '회사 Flight Log (아시아나 AFLIS, 예전 양식)']]);
     $('view-print').innerHTML = `
       <div class="sec no-print">
         <div class="form">
@@ -861,6 +862,7 @@
     $('prPrint').addEventListener('click', () => { drawPrint(); window.print(); });
     $('prCsv').addEventListener('click', () => {
       const p = currentPrintOpts();
+      if (p.format === 'company_oz') p.format = 'company';
       const tag = PV.period === 'month' ? PV.month : PV.period === 'year' ? PV.year : PV.period === 'all' ? 'all' : todayIn(st.tz);
       downloadFile(L.formatCSV(S.entries, p), `logbook-${p.format}-${tag}.csv`, 'text/csv');
     });
@@ -912,7 +914,8 @@
   function setPageSize(portrait) {
     let st = document.getElementById('pageStyle');
     if (!st) { st = document.createElement('style'); st.id = 'pageStyle'; document.head.appendChild(st); }
-    st.textContent = portrait ? '@page{size:A4 portrait;margin:0}' : '@page{size:A4 landscape;margin:8mm}';
+    // 회사 양식은 쪽 크기를 문서가 그대로 채우므로 여백 0 (portrait: 'oz' 세로, 'ke' 가로)
+    st.textContent = portrait === 'oz' || portrait === true ? '@page{size:A4 portrait;margin:0}' : portrait === 'ke' ? '@page{size:A4 landscape;margin:0}' : '@page{size:A4 landscape;margin:8mm}';
   }
 
   /**
@@ -1011,10 +1014,57 @@
     $('prInfo').textContent = `회사 Flight Log · ${rows.length}편 · ${N}쪽 · A4 세로, 회사 AFLIS 출력과 같은 모양 · R/O·R/I는 UTC · 페이지당 줄 수는 쓰지 않음(쪽에 맞춰 자동)`;
   }
 
+  /**
+   * 대한항공 Flight Log Report — 회사 PDF(Flight Voyage Record Detail)와 같은 모양: A4 가로, 첫 장 맨 위 회색 제목줄
+   * "Flight Log Report | 이름 | 사번 | 기종 | 직책", 회색 머리줄은 쪽마다, 첫 장 26줄 · 다음 장 28줄 (회사 PDF와 같게)
+   */
+  function drawKeReport(opts) {
+    const st = S.settings, pf = st.profile || {}, kh = st.keHeader || {}, today = todayIn(st.tz);
+    const end = opts.through && opts.through < today ? opts.through : today;
+    const career = L.careerAt(st.careers, end);
+    const h2 = v => { v = Math.max(0, Math.round(v || 0)); return `${pad2(Math.floor(v / 60))}:${pad2(v % 60)}`; };
+    const hhmm = ms => { if (ms == null) return ''; const t = new Date(ms); return `${pad2(t.getUTCHours())}:${pad2(t.getUTCMinutes())}`; };
+    const iata = c => { const a = airports.get(c); return a && a.iata ? a.iata : (c || ''); };
+    const flt = e => {
+      if (e.keFlt) return e.keFlt;
+      const f = String(e.flightNumber || '').toUpperCase(), m = /^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$/.exec(f);
+      return m ? (m[1] === 'OZ' ? `KE${m[2]}Z` : f) : f; // 아시아나 편은 회사 표기대로 KE…Z
+    };
+    const dutyOf = e => {
+      if (e.duty) return e.duty;
+      const f = L.fnOf(e);
+      return f === 'PIC' ? (L.instructingOf(e) ? 'L' : 'C') : f === 'SIC' ? 'F' : f === 'PICUS' ? 'R' : f === 'RELIEF' ? 'D' : f === 'DUAL' ? 'T' : f === 'OBS' ? 'O' : '';
+    };
+    const acOf = e => e.acCode || (st.acCodes || {})[e.registration] || e.aircraftType || '';
+    const yn = b => (b ? 'Y' : 'N');
+    const rows = S.entries.filter(e => !e.deleted && !e.planned && !e.isSimulator && (!opts.from || e.logDate >= opts.from) && (!opts.through || e.logDate <= opts.through))
+      .sort((a, b) => a.logDate.localeCompare(b.logDate) || (a.out || 0) - (b.out || 0))
+      .map(e => [e.logDate, e.registration || '', acOf(e), flt(e), iata(e.origin), iata(e.destination), dutyOf(e), hhmm(e.out), hhmm(e.in),
+        h2(e.block), h2(e.block), h2(e.block), h2(e.night), h2(e.instrument), yn(e.takeoffs > 0), yn(e.landings > 0), e.landings > 0 ? yn(e.autoland) : '']);
+    const fam = L.typeFamily(career && career.aircraftType || st.defaultType || 'A321');
+    const fleet = kh.fleet || ({ A320: '32S', B737: '73S', A330: '33S', B777: '77S', B787: '78S', A350: '35S', B747: '74S' }[fam] || fam);
+    const duty = career ? ({ PIC: 'CAP', SIC: 'F/O', PICUS: 'F/O', RELIEF: 'CAP', DUAL: 'F/O', OBS: 'CAP' }[career.fn] || kh.duty || 'CAP') : (kh.duty || (st.defaultDuty === 'F' ? 'F/O' : 'CAP'));
+    const info = [kh.name || pf.nameEn || pf.name || '', pf.empNoKe || kh.empNo || pf.empNo || '', fleet, duty].map(esc).join(' &nbsp;|&nbsp; ');
+    const COLS = [['Flight Date<br>(SLT)', 6.3], ['HL No', 4.9], ['A/C', 4.0], ['FLT No', 6.7], ['DEP', 7.4], ['ARR', 6.5], ['Duty Code', 6.2], ['RO(GMT)', 7.4], ['RI(GMT)', 7.4],
+      ['BT', 5.7], ['Company<br>Time', 6.7], ['Molit Time', 6.1], ['Night', 5.7], ['INST', 5.7], ['T/O', 4.4], ['L/D', 4.4], ['A/L', 4.5]];
+    const pages = [];
+    for (let i = 0, n = 0; i < rows.length || !pages.length; n++) { const cap = n === 0 ? 26 : 28; pages.push(rows.slice(i, i + cap)); i += cap; if (!rows.length) break; }
+    const table = (pr, first) => `
+      <table class="kr">
+        <colgroup>${COLS.map(c => `<col style="width:${c[1]}%">`).join('')}</colgroup>
+        ${first ? `<tr class="kr-title"><th colspan="9" class="kr-t">Flight Log Report</th><th colspan="8" class="kr-who">${info}</th></tr>` : ''}
+        <tr class="kr-head">${COLS.map(c => `<th>${c[0]}</th>`).join('')}</tr>
+        ${pr.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}
+      </table>`;
+    $('prPages').innerHTML = pages.map((pr, n) => `<section class="kdoc">${table(pr, n === 0)}</section>`).join('');
+    $('prInfo').textContent = `회사 Flight Log Report · ${rows.length}편 · ${pages.length}쪽 · A4 가로, 회사 PDF와 같은 모양 · RO·RI는 GMT(UTC) · 첫 쪽 26줄, 다음 쪽 28줄`;
+  }
+
   function drawPrint() {
     const opts = currentPrintOpts();
-    setPageSize(opts.format === 'company');
-    if (opts.format === 'company') return drawCompanyDoc(opts);
+    setPageSize(opts.format === 'company_oz' ? 'oz' : opts.format === 'company' ? 'ke' : false);
+    if (opts.format === 'company_oz') return drawCompanyDoc(opts);
+    if (opts.format === 'company') return drawKeReport(opts);
     const log = L.buildLog(S.entries, opts);
     const fmt = log.format, cols = log.cols, pf = S.settings.profile || {};
     $('prInfo').textContent = `${fmt.name} · ${log.rowCount}건 · ${log.pages.length}페이지 · ${fmt.note}` +
@@ -1726,7 +1776,7 @@
       let r;
       if (isPdf) {
         const lines = await readPdfLines(file);
-        r = CL.parsePdfLog(lines, { airports });
+        r = CL.isKeReport(lines) ? CL.parseKeReport(lines, { airports }) : CL.parsePdfLog(lines, { airports });
         busy(false);
         if (!r.rows.length) return toast(lines.length < 5 ? '글자가 들어 있지 않은(스캔한) PDF입니다. 화면을 사진으로 찍어 가져오세요.' : '이 PDF에서 회사 Flight Log 표를 찾지 못했습니다.', 7000);
       } else {
@@ -1835,8 +1885,9 @@
     const pages = [];
     for (let p = 1; p <= doc.numPages; p++) {
       busy(true, `PDF 읽는 중… ${p} / ${doc.numPages}쪽`);
-      const tc = await (await doc.getPage(p)).getTextContent();
-      pages.push(tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || Math.abs(it.transform[3]) })));
+      const pg = await doc.getPage(p), vp = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
+      // 가로로 돌려 놓은 PDF(대한항공 Flight Log Report)도 읽도록 보이는 방향의 좌표로 바꿈 (y는 위가 큰 값)
+      pages.push(tc.items.map(it => { const t = pdfjsLib.Util.transform(vp.transform, it.transform); return { str: it.str, x: t[4], y: vp.height - t[5], w: it.width, h: Math.hypot(t[2], t[3]) || it.height }; }));
     }
     doc.destroy();
     return CL.linesFromPdfItems(pages);
@@ -1866,13 +1917,13 @@
       if (ex) used.add(ex.id);
       r.dup = ex; r.plan = ex ? null : pick(near.filter(e => e.planned)) || null;
       if (r.plan) used.add(r.plan.id);
-      r.same = ex ? Math.abs((ex.block || 0) - (r.block || 0)) <= 1 && Math.abs((ex.flight || 0) - (r.flight || 0)) <= 1
+      r.same = ex ? Math.abs((ex.block || 0) - (r.block || 0)) <= 1 && (r.noTS || Math.abs((ex.flight || 0) - (r.flight || 0)) <= 1)
         && (realNight(r.logDate) || Math.abs((ex.night || 0) - (r.night || 0)) <= 1) && Math.abs((ex.instrument || 0) - (r.instrument || 0)) <= 1
         && (ex.takeoffs > 0) === !!r.takeoff && (ex.landings > 0) === !!r.landing && (ex.registration || '') === normReg(r.registration)
         && (!r.fn || L.fnOf(ex) === r.fn) && ex.flightNumber === normFlight(r.flightNumber, r.logDate) : false;
       r.diff = ex && !r.same ? [
         Math.abs((ex.block || 0) - (r.block || 0)) > 1 ? `Block ${hm(ex.block)}→${hm(r.block)}` : '',
-        Math.abs((ex.flight || 0) - (r.flight || 0)) > 1 ? `T/S ${hm(ex.flight)}→${hm(r.flight)}` : '',
+        !r.noTS && Math.abs((ex.flight || 0) - (r.flight || 0)) > 1 ? `T/S ${hm(ex.flight)}→${hm(r.flight)}` : '',
         !realNight(r.logDate) && Math.abs((ex.night || 0) - (r.night || 0)) > 1 ? `N/T ${hm(ex.night)}→${hm(r.night)}` : '',
         Math.abs((ex.instrument || 0) - (r.instrument || 0)) > 1 ? `I/T ${hm(ex.instrument)}→${hm(r.instrument)}` : '',
         (ex.takeoffs > 0) !== !!r.takeoff || (ex.landings > 0) !== !!r.landing ? 'T/O·L/D' : '',
@@ -1923,7 +1974,7 @@
     const zeroCarry = CLS.pdf && carry && carry.total <= 0;
     if (zeroCarry) CLS.carry = { asOf: carry.asOf };
     const hdr = CLS.header, pf = S.settings.profile || {};
-    const fillProfile = hdr && (!pf.name || !pf.empNo || !pf.nationality);
+    const fillProfile = hdr && !CLS.ke && (!pf.name || !pf.empNo || !pf.nationality);
     $('clBody').innerHTML = `
       <div class="sec"><h3>읽은 결과</h3>
         <p style="margin:0">${CLS.pdf ? `PDF에서 <b>${esc(coDate(first))} ~ ${esc(coDate(last))}</b> 비행 <b>${rows.length}줄</b>(블록 합계 ${hm(sumBlock)})을 읽었습니다. 새 기록 ${nNew}줄${nSame ? ` · 이미 같은 기록 ${nSame}줄(건너뜀)` : ''}.` : `표에서 <b>${rows.length}줄</b>을 읽었습니다.`}${nWarn ? ` <b style="color:var(--warn)">${nWarn}줄은 확인이 필요합니다</b>(노란 줄).` : ' 모두 검산(Duty time = R/I − R/O)을 통과했습니다.'}
@@ -2042,6 +2093,9 @@
     let nUpd = 0;
     const list = picked.map(r => {
       const e = CL.rowToEntry(r, Object.assign({}, opts, { airline: airlineFor(r.logDate) }));
+      if (r.acCode) e.acCode = r.acCode;
+      if (r.keFlt) e.keFlt = r.keFlt;
+      if (r.autoland != null) e.autoland = r.autoland;
       if (realNight(e.logDate)) { // 회사 N/T는 쓰지 않고 실제 야간 시간으로
         const o = airports.get(e.origin), d = airports.get(e.destination);
         const keep = r.act === 'update' && r.dup && r.dup.nightManual && r.dup.source !== 'companylog'; // 내가 직접 고친 값은 그대로
@@ -2057,6 +2111,7 @@
           Object.assign(e, { approaches: base.approaches, approachType: base.approachType, holding: base.holding, examining: base.examining,
             flightNumber: base.source === 'companylog' ? e.flightNumber : base.flightNumber || e.flightNumber, aircraftType: base.aircraftType || e.aircraftType, off: base.off, on: base.on });
           if (base.source !== 'companylog' && base.fn && base.fn !== 'PIC' && base.fn !== 'SIC') e.fn = base.fn; // 직접 고른 CRZ·PICUS 같은 역할 유지
+          if (r.noTS && base.flight) e.flight = base.flight; // T/S 칸이 없는 양식이면 기존 T/S 유지
           if (!CLS.pdf) Object.assign(e, { takeoffs: base.takeoffs, landings: base.landings, nightTakeoffs: base.nightTakeoffs, nightLandings: base.nightLandings,
             night: base.night, instrument: base.instrument, nightManual: base.nightManual, instrumentManual: base.instrumentManual, fn: base.fn, duty: base.duty || e.duty, instructing: base.instructing, examining: base.examining }); // 사진은 시각만
           nUpd++;
@@ -2076,6 +2131,13 @@
     const patch = {};
     if (carryOn) patch.carry = CLS.pdf && !(CLS.carry.total > 0) ? { asOf: CLS.carry.asOf } : Object.assign({}, S.settings.carry, CLS.carry);
     if (document.querySelector('[data-duty]')) patch.dutyMap = dutyMap;
+    const codes = Object.assign({}, S.settings.acCodes);
+    CLS.rows.forEach(r => { if (r.acCode && r.registration) codes[r.registration] = r.acCode; });
+    if (CLS.rows.some(r => r.acCode)) patch.acCodes = codes;
+    if (CLS.ke && CLS.header) {
+      patch.keHeader = CLS.header;
+      if (!(S.settings.profile || {}).empNoKe) patch.profile = Object.assign({}, S.settings.profile, { empNoKe: CLS.header.empNo });
+    }
     const sm = CLS.summary || {};
     const oldSnap = S.settings.companySnap;
     if (sm.total != null && sm.asOf && (!oldSnap || !oldSnap.asOf || sm.asOf >= oldSnap.asOf)) {
