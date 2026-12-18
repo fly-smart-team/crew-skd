@@ -284,17 +284,20 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .lb-page table.co th{background:#eef1f5}
 .lb-page .co-note{color:#333}
 .co-page{min-width:0}
-/* 대한항공 Flight Log Report — 회사 PDF(Flight Voyage Record Detail)와 같은 모양, A4 가로 */
-.kdoc{width:297mm;height:210mm;box-sizing:border-box;padding:7mm 7mm 6mm;margin:0 auto 16px;background:#fff;color:#000;overflow:hidden;font-family:Arial,"Liberation Sans",Helvetica,"IBM Plex Sans KR",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.kr{border-collapse:collapse;width:100%;table-layout:fixed}
-.kr th,.kr td{border:.2mm solid #c4c4c4;height:6.6mm;padding:0 1.6mm;font-size:7.6pt;line-height:1.1;white-space:nowrap;overflow:hidden;vertical-align:middle}
+/* 대한항공 Flight Log Report — 회사 PDF(Flight Voyage Record Detail, 1200×750pt)에서 잰 값 그대로:
+   표 왼쪽 19.8pt · 첫 쪽 위 29.7pt(다음 쪽 19.8pt) · 제목줄 30.6pt · 머리줄 29.7pt · 줄 24pt · 글자 10pt(제목 15pt 굵게) · 왼쪽 안쪽 여백 8pt */
+.kdoc{width:1200pt;height:750pt;box-sizing:border-box;padding:29.7pt 0 0 19.8pt;margin:0 auto 16px;background:#fff;color:#000;overflow:hidden;font-family:Arial,Helvetica,"Liberation Sans",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.kdoc.kdoc-next{padding-top:19.8pt}
+.kr{border-collapse:collapse;width:1113.3pt;table-layout:fixed}
+.kr th,.kr td{border:.75pt solid #c6c6c6;height:24pt;padding:0 0 0 8pt;font-size:10pt;line-height:1;white-space:nowrap;overflow:hidden;vertical-align:middle;box-sizing:border-box}
 .kr td{text-align:left;font-weight:400}
-.kr-head th{background:#d4d4d4;font-weight:400;text-align:center;height:8.4mm;white-space:normal;line-height:1.05;border-color:#bdbdbd}
-.kr-title th{background:#d4d4d4;height:7.4mm;border-color:#d4d4d4}
-.kr-t{text-align:center;font-size:11.5pt;font-weight:700}
-.kr-who{text-align:left;font-size:7.8pt;font-weight:700;padding-left:4mm}
-@media screen and (max-width:700px){.print-area .kdoc{zoom:.31}}
-@media screen and (min-width:701px) and (max-width:1180px){.print-area .kdoc{zoom:.66}}
+.kr .kr-head th{background:#cccccc;font-weight:400;text-align:center;padding:0 0 0 8pt;height:29.7pt;white-space:normal;line-height:1.17;border-color:#cccccc #c6c6c6}
+.kr .kr-title th{background:#cccccc;height:30.6pt;border-color:#cccccc}
+.kr .kr-t{text-align:center;font-size:15pt;font-weight:700;padding:0}
+.kr .kr-who{text-align:left;font-size:10pt;font-weight:700;padding:0 0 0 1pt}
+@media screen{.print-area .kdoc{zoom:.62}}
+@media screen and (max-width:700px){.print-area .kdoc{zoom:.23}}
+@media screen and (min-width:701px) and (max-width:1180px){.print-area .kdoc{zoom:.48}}
 /* 회사 Flight Log — 회사 AFLIS 출력과 같은 A4 세로 문서 (회사 출력물 사진에서 잰 mm). 높이는 app.js drawCompanyDoc의 값과 같게 */
 .cdoc{width:210mm;height:297mm;box-sizing:border-box;padding:9mm 11mm 10mm;margin:0 auto 16px;background:#fff;color:#000;overflow:hidden;font-family:"IBM Plex Sans KR","Malgun Gothic",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .cdoc table{border-collapse:collapse;width:100%;table-layout:fixed}
