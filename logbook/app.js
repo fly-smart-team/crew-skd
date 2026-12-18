@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.12'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.13'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -839,19 +839,20 @@
           <div class="field"${PV.period === 'year' ? '' : ' hidden'}><label for="prYear">연도 (최근 순)</label>${selectHtml('prYear', printYears(), PV.year)}</div>
           <div class="field"${PV.period === 'custom' ? '' : ' hidden'}><label for="prFrom">시작일 (비우면 처음부터)</label><input type="date" id="prFrom" value="${esc(po.from)}"></div>
           <div class="field"${PV.period === 'custom' ? '' : ' hidden'}><label for="prTo">종료일 (비우면 오늘까지)</label><input type="date" id="prTo" value="${esc(po.through)}"></div>
-          <div class="field"><label for="prRows">페이지당 줄 수</label>${selectHtml('prRows', [['10', '10'], ['12', '12'], ['15', '15'], ['18', '18'], ['20', '20']], String(po.rowsPerPage))}</div>
+          <div class="field"${/^company/.test(po.format) ? ' hidden' : ''}><label for="prRows">페이지당 줄 수</label>${selectHtml('prRows', [['10', '10'], ['12', '12'], ['15', '15'], ['18', '18'], ['20', '20']], String(po.rowsPerPage))}</div>
           ${st.carry && st.carry.basis === 'company' ? `<div class="field"><label for="prBasis">${esc(coDate(st.carry.asOf))}까지의 비행</label>${selectHtml('prBasis', [['records', '한 줄씩 모두 출력 (합계 = 기록 합계)'], ['company', '회사 누계 한 줄로 (합계 = 회사 누계)']], po.basis || 'records')}</div>` : ''}
         </div>
         <p class="help" id="prInfo"></p>
         <div class="actions">
-          <button class="btn pri" id="prPrint">인쇄 / PDF로 저장</button>
+          ${po.format === 'company' ? `<button class="btn pri" id="prKePdf">PDF 열기 · 인쇄</button>
+          <button class="btn" id="prKeShare">공유 · 파일 저장</button>` : '<button class="btn pri" id="prPrint">인쇄 / PDF로 저장</button>'}
           <button class="btn" id="prCsv">CSV (엑셀)</button>
         </div>
-        <p class="help">PDF로 저장: 인쇄 화면에서 프린터를 <b>PDF로 저장</b>으로 고르세요. 용지는 A4 가로로 맞춰집니다. 시작일 이전 기록과 이월 누계는 첫 페이지의 "이전 페이지까지"에 들어갑니다.</p>
+        ${po.format === 'company' ? '<p class="help">회사 양식은 앱이 <b>회사 PDF와 같은 PDF 파일</b>(1200×750pt 가로, 같은 글꼴·칸·줄)을 직접 만듭니다. 브라우저 인쇄는 쪽 크기를 무시해서 잘리고 주소·날짜가 찍히기 때문입니다. 열린 PDF에서 공유(⬆︎) → <b>프린트</b>를 누르세요. 용지가 A4면 쪽에 맞춰 같은 비율로 줄어듭니다.</p>' : `<p class="help">PDF로 저장: 인쇄 화면에서 프린터를 <b>PDF로 저장</b>으로 고르세요. 용지는 A4 가로로 맞춰집니다. 시작일 이전 기록과 이월 누계는 첫 페이지의 "이전 페이지까지"에 들어갑니다.</p>`}
       </div>
       <div id="prPages" class="print-area"></div>`;
     const save = patch => saveSettings({ print: Object.assign({}, S.settings.print, patch) }).then(drawPrint);
-    $('prFmt').addEventListener('change', ev => save({ format: ev.target.value }));
+    $('prFmt').addEventListener('change', ev => saveSettings({ print: Object.assign({}, S.settings.print, { format: ev.target.value }) }).then(renderPrint));
     $('prPeriod').addEventListener('change', ev => { PV.period = ev.target.value; renderPrint(); });
     $('prMonth').addEventListener('change', ev => { PV.month = ev.target.value; drawPrint(); });
     $('prYear').addEventListener('change', ev => { PV.year = ev.target.value; drawPrint(); });
@@ -859,7 +860,9 @@
     $('prTo').addEventListener('change', ev => save({ through: ev.target.value }));
     $('prRows').addEventListener('change', ev => save({ rowsPerPage: +ev.target.value }));
     if ($('prBasis')) $('prBasis').addEventListener('change', ev => save({ basis: ev.target.value }));
-    $('prPrint').addEventListener('click', () => { drawPrint(); window.print(); });
+    if ($('prPrint')) $('prPrint').addEventListener('click', () => { drawPrint(); window.print(); });
+    if ($('prKePdf')) $('prKePdf').addEventListener('click', () => openKePdf('open'));
+    if ($('prKeShare')) $('prKeShare').addEventListener('click', () => openKePdf(navigator.canShare ? 'share' : 'download'));
     $('prCsv').addEventListener('click', () => {
       const p = currentPrintOpts();
       if (p.format === 'company_oz') p.format = 'company';
@@ -1014,11 +1017,8 @@
     $('prInfo').textContent = `회사 Flight Log · ${rows.length}편 · ${N}쪽 · A4 세로, 회사 AFLIS 출력과 같은 모양 · R/O·R/I는 UTC · 페이지당 줄 수는 쓰지 않음(쪽에 맞춰 자동)`;
   }
 
-  /**
-   * 대한항공 Flight Log Report — 회사 PDF(Flight Voyage Record Detail)와 같은 모양: A4 가로, 첫 장 맨 위 회색 제목줄
-   * "Flight Log Report | 이름 | 사번 | 기종 | 직책", 회색 머리줄은 쪽마다, 첫 장 26줄 · 다음 장 28줄 (회사 PDF와 같게)
-   */
-  function drawKeReport(opts) {
+  /** 대한항공 Flight Log Report에 들어갈 줄과 머리말 (화면 미리보기와 PDF가 같이 씀) */
+  function keReportData(opts) {
     const st = S.settings, pf = st.profile || {}, kh = st.keHeader || {}, today = todayIn(st.tz);
     const end = opts.through && opts.through < today ? opts.through : today;
     const career = L.careerAt(st.careers, end);
@@ -1044,21 +1044,104 @@
     const fam = L.typeFamily(career && career.aircraftType || st.defaultType || 'A321');
     const fleet = kh.fleet || ({ A320: '32S', B737: '73S', A330: '33S', B777: '77S', B787: '78S', A350: '35S', B747: '74S' }[fam] || fam);
     const duty = career ? ({ PIC: 'CAP', SIC: 'F/O', PICUS: 'F/O', RELIEF: 'CAP', DUAL: 'F/O', OBS: 'CAP' }[career.fn] || kh.duty || 'CAP') : (kh.duty || (st.defaultDuty === 'F' ? 'F/O' : 'CAP'));
-    const info = [kh.name || pf.nameEn || pf.name || '', pf.empNoKe || kh.empNo || pf.empNo || '', fleet, duty].map(esc).join(' | ');
-    // 칸 너비(pt) — 회사 PDF(1200×750pt)에서 잰 값
-    const COLS = [['Flight Date<br>(SLT)', 70.2], ['HL No', 54.9], ['A/C', 45], ['FLT No', 74.7], ['DEP', 82.8], ['ARR', 72], ['Duty Code', 69.3], ['RO(GMT)', 82.8], ['RI(GMT)', 82.8],
-      ['BT', 63], ['Company<br>Time', 74.7], ['Molit Time', 67.5], ['Night', 63], ['INST', 63.9], ['T/O', 49.5], ['L/D', 48.6], ['A/L', 48.6]];
+    // 회사 PDF 표기 그대로: "LEE JAESUNG  | 1009725  | 32S  | CAP"
+    const info = [kh.name || pf.nameEn || pf.name || '', pf.empNoKe || kh.empNo || pf.empNo || '', fleet, duty].join('  | ');
     const pages = [];
-    for (let i = 0, n = 0; i < rows.length || !pages.length; n++) { const cap = n === 0 ? 26 : 28; pages.push(rows.slice(i, i + cap)); i += cap; if (!rows.length) break; }
+    for (let i = 0, n = 0; i < rows.length || !pages.length; n++) { const cap = n === 0 ? KE.first : KE.next; pages.push(rows.slice(i, i + cap)); i += cap; if (!rows.length) break; }
+    return { rows, info, pages };
+  }
+
+  /** 회사 PDF(1200×750pt, JasperReports)에서 그대로 읽은 칸 경계·높이 (pt, 왼쪽 위 기준) */
+  const KE = {
+    W: 1200, H: 750, first: 26, next: 28,
+    X: [20, 90, 145, 190, 265, 348, 420, 489, 572, 655, 718, 792, 860, 923, 987, 1036, 1085, 1134],
+    HEAD: [['Flight Date', '(SLT)'], ['HL No'], ['A/C'], ['FLT No'], ['DEP'], ['ARR'], ['Duty Code'], ['RO(GMT)'], ['RI(GMT)'],
+      ['BT'], ['Company', 'Time'], ['Molit Time'], ['Night'], ['INST'], ['T/O'], ['L/D'], ['A/L']],
+    // 머리줄 글자 x (회사 PDF 그대로; 두 줄짜리는 [윗줄, 아랫줄])
+    HX: [[35.82, 47.5], [108.33], [164.16], [215.83], [301.22], [378.45], [435.88], [513.56], [599.06], [685.11], [738.6, 748.89], [807.95], [884.83], [948.61], [1008.16], [1057.72], [1106.99]],
+  };
+
+  /**
+   * 대한항공 Flight Log Report 화면 미리보기 — 회사 PDF(Flight Voyage Record Detail)와 같은 모양.
+   * 인쇄는 브라우저(특히 iPad Safari)가 쪽 크기를 무시하므로 makeKePdf()로 회사와 같은 PDF를 직접 만들어 씀
+   */
+  function drawKeReport(opts) {
+    const d = keReportData(opts);
     const table = (pr, first) => `
       <table class="kr">
-        <colgroup>${COLS.map(c => `<col style="width:${c[1]}pt">`).join('')}</colgroup>
-        ${first ? `<tr class="kr-title"><th colspan="9" class="kr-t">Flight Log Report</th><th colspan="8" class="kr-who">${info}</th></tr>` : ''}
-        <tr class="kr-head">${COLS.map(c => `<th>${c[0]}</th>`).join('')}</tr>
+        <colgroup>${KE.HEAD.map((c, i) => `<col style="width:${KE.X[i + 1] - KE.X[i]}pt">`).join('')}</colgroup>
+        ${first ? `<tr class="kr-title"><th colspan="9" class="kr-t">Flight Log Report</th><th colspan="8" class="kr-who">${esc(d.info)}</th></tr>` : ''}
+        <tr class="kr-head">${KE.HEAD.map(c => `<th>${c.map(esc).join('<br>')}</th>`).join('')}</tr>
         ${pr.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}
       </table>`;
-    $('prPages').innerHTML = pages.map((pr, n) => `<section class="kdoc${n ? ' kdoc-next' : ''}">${table(pr, n === 0)}</section>`).join('');
-    $('prInfo').textContent = `회사 Flight Log Report · ${rows.length}편 · ${pages.length}쪽 · 회사 PDF와 같은 1200×750pt 가로 쪽 (A4에 인쇄하면 쪽에 맞춰 줄어듦) · RO·RI는 GMT(UTC) · 첫 쪽 26줄, 다음 쪽 28줄`;
+    $('prPages').innerHTML = d.pages.map((pr, n) => `<section class="kdoc${n ? ' kdoc-next' : ''}">${table(pr, n === 0)}</section>`).join('');
+    $('prInfo').textContent = `회사 Flight Log Report · ${d.rows.length}편 · ${d.pages.length}쪽 · 회사 PDF와 같은 PDF를 만들어 엽니다(1200×750pt 가로, 첫 쪽 26줄 · 다음 쪽 28줄) · RO·RI는 GMT(UTC)`;
+    ensureJsPdf().catch(() => {});
+  }
+
+  let jsPdfLoading = null;
+  const ensureJsPdf = () => window.jspdf ? Promise.resolve() : (jsPdfLoading = jsPdfLoading || loadScript('vendor/jspdf/jspdf.umd.min.js').catch(e => { jsPdfLoading = null; throw e; }));
+
+  /** 회사 PDF와 같은 좌표·글꼴(Helvetica)·선(1pt, 회색 0.8)으로 PDF를 만듦 → Blob */
+  function makeKePdf(opts) {
+    const d = keReportData(opts), X = KE.X;
+    const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: [KE.H, KE.W], compress: true });
+    doc.setProperties({ title: 'Flight Log Report', creator: 'Pilot Logbook' });
+    doc.setLineCap('butt'); doc.setLineWidth(1); doc.setDrawColor(204, 204, 204);
+    const GRAY = () => doc.setFillColor(204, 204, 204);
+    d.pages.forEach((pr, n) => {
+      if (n) doc.addPage([KE.H, KE.W], 'landscape');
+      let top = 20; // 둘째 쪽부터 머리줄 위치 (회사: 750-730)
+      if (n === 0) {
+        GRAY(); doc.rect(20, 30, 630, 29, 'F'); doc.rect(650, 30, 483, 29, 'F');
+        doc.setTextColor(0, 0, 0);
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text('Flight Log Report', 275, 49.69);
+        doc.setFontSize(10); doc.text(d.info, 655, 47.96);
+        top = 61;
+      }
+      // 머리줄: 회색 칸 (높이 29), 글자 위치는 회사 PDF 그대로
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+      KE.HEAD.forEach((lab, i) => {
+        GRAY(); doc.rect(X[i], top, X[i + 1] - X[i], 29, 'F');
+        const ys = lab.length === 2 ? [top + 12.14, top + 23.78] : [top + 17.96];
+        lab.forEach((t, k) => doc.text(t, KE.HX[i][k], ys[k]));
+      });
+      // 기록 줄: 높이 24, 글자 왼쪽+8 · 줄 위에서 15.46, 칸마다 양옆 세로선과 아래 가로선
+      let y = top + 29;
+      pr.forEach(r => {
+        r.forEach((v, i) => {
+          if (v) doc.text(String(v), X[i] + 8, y + 15.46);
+          doc.line(X[i], y, X[i], y + 24.5); doc.line(X[i] - 0.5, y + 24, X[i + 1] + 0.5, y + 24); doc.line(X[i + 1], y, X[i + 1], y + 24.5);
+        });
+        y += 24;
+      });
+    });
+    const tag = PV.period === 'month' ? PV.month : PV.period === 'year' ? PV.year : [d.rows[0] && d.rows[0][0], d.rows.length && d.rows[d.rows.length - 1][0]].filter(Boolean).join('~');
+    const name = `Flight Log Report${tag ? ' ' + tag : ''}.pdf`;
+    return { blob: doc.output('blob'), name, pages: d.pages.length };
+  }
+
+  /** 회사 형식 출력: PDF를 만들어 새 탭에서 열기(iPad: 공유 → 프린트), 막히면 내려받기 */
+  async function openKePdf(mode) {
+    const opts = currentPrintOpts();
+    const w = mode === 'open' ? window.open('', '_blank') : null; // 팝업 차단을 피하려고 클릭 순간에 창부터 엶
+    try {
+      await ensureJsPdf();
+      const { blob, name } = makeKePdf(opts);
+      if (mode === 'share' && navigator.canShare) {
+        const file = new File([blob], name, { type: 'application/pdf' });
+        if (navigator.canShare({ files: [file] })) {
+          try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      if (w) { w.location.href = url; setTimeout(() => URL.revokeObjectURL(url), 600000); return; }
+      const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      if (w) w.close();
+      toast('PDF를 만들지 못했습니다: ' + (e && e.message || e), 6000);
+    }
   }
 
   function drawPrint() {
