@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.13'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.14'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -839,6 +839,7 @@
           <div class="field"${PV.period === 'year' ? '' : ' hidden'}><label for="prYear">연도 (최근 순)</label>${selectHtml('prYear', printYears(), PV.year)}</div>
           <div class="field"${PV.period === 'custom' ? '' : ' hidden'}><label for="prFrom">시작일 (비우면 처음부터)</label><input type="date" id="prFrom" value="${esc(po.from)}"></div>
           <div class="field"${PV.period === 'custom' ? '' : ' hidden'}><label for="prTo">종료일 (비우면 오늘까지)</label><input type="date" id="prTo" value="${esc(po.through)}"></div>
+          ${po.format === 'company' ? `<div class="field"><label for="prKeSize">PDF 용지</label>${selectHtml('prKeSize', [['a4', 'A4 가로 · 여백 10mm 안에 맞춤 (인쇄용)'], ['orig', '회사 PDF 원본 크기 1200×750pt']], po.keSize || 'a4')}</div>` : ''}
           <div class="field"${/^company/.test(po.format) ? ' hidden' : ''}><label for="prRows">페이지당 줄 수</label>${selectHtml('prRows', [['10', '10'], ['12', '12'], ['15', '15'], ['18', '18'], ['20', '20']], String(po.rowsPerPage))}</div>
           ${st.carry && st.carry.basis === 'company' ? `<div class="field"><label for="prBasis">${esc(coDate(st.carry.asOf))}까지의 비행</label>${selectHtml('prBasis', [['records', '한 줄씩 모두 출력 (합계 = 기록 합계)'], ['company', '회사 누계 한 줄로 (합계 = 회사 누계)']], po.basis || 'records')}</div>` : ''}
         </div>
@@ -848,7 +849,7 @@
           <button class="btn" id="prKeShare">공유 · 파일 저장</button>` : '<button class="btn pri" id="prPrint">인쇄 / PDF로 저장</button>'}
           <button class="btn" id="prCsv">CSV (엑셀)</button>
         </div>
-        ${po.format === 'company' ? '<p class="help">회사 양식은 앱이 <b>회사 PDF와 같은 PDF 파일</b>(1200×750pt 가로, 같은 글꼴·칸·줄)을 직접 만듭니다. 브라우저 인쇄는 쪽 크기를 무시해서 잘리고 주소·날짜가 찍히기 때문입니다. 열린 PDF에서 공유(⬆︎) → <b>프린트</b>를 누르세요. 용지가 A4면 쪽에 맞춰 같은 비율로 줄어듭니다.</p>' : `<p class="help">PDF로 저장: 인쇄 화면에서 프린터를 <b>PDF로 저장</b>으로 고르세요. 용지는 A4 가로로 맞춰집니다. 시작일 이전 기록과 이월 누계는 첫 페이지의 "이전 페이지까지"에 들어갑니다.</p>`}
+        ${po.format === 'company' ? '<p class="help">회사 양식은 앱이 <b>회사 PDF와 같은 PDF 파일</b>(1200×750pt 가로, 같은 글꼴·칸·줄)을 직접 만듭니다. 브라우저 인쇄는 쪽 크기를 무시해서 잘리고 주소·날짜가 찍히기 때문입니다. 기본은 <b>A4 가로</b>에 사방 10mm 여백을 두고 회사 쪽 전체를 같은 비율로 줄여 넣어 프린터가 가장자리를 자르지 않습니다. 열린 PDF에서 공유(⬆︎) → <b>프린트</b>를 누르세요(용지 A4, 크기 100%).</p>' : `<p class="help">PDF로 저장: 인쇄 화면에서 프린터를 <b>PDF로 저장</b>으로 고르세요. 용지는 A4 가로로 맞춰집니다. 시작일 이전 기록과 이월 누계는 첫 페이지의 "이전 페이지까지"에 들어갑니다.</p>`}
       </div>
       <div id="prPages" class="print-area"></div>`;
     const save = patch => saveSettings({ print: Object.assign({}, S.settings.print, patch) }).then(drawPrint);
@@ -859,6 +860,7 @@
     $('prFrom').addEventListener('change', ev => save({ from: ev.target.value }));
     $('prTo').addEventListener('change', ev => save({ through: ev.target.value }));
     $('prRows').addEventListener('change', ev => save({ rowsPerPage: +ev.target.value }));
+    if ($('prKeSize')) $('prKeSize').addEventListener('change', ev => save({ keSize: ev.target.value }));
     if ($('prBasis')) $('prBasis').addEventListener('change', ev => save({ basis: ev.target.value }));
     if ($('prPrint')) $('prPrint').addEventListener('click', () => { drawPrint(); window.print(); });
     if ($('prKePdf')) $('prKePdf').addEventListener('click', () => openKePdf('open'));
@@ -1085,33 +1087,43 @@
   /** 회사 PDF와 같은 좌표·글꼴(Helvetica)·선(1pt, 회색 0.8)으로 PDF를 만듦 → Blob */
   function makeKePdf(opts) {
     const d = keReportData(opts), X = KE.X;
-    const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: [KE.H, KE.W], compress: true });
+    // 용지: 'a4' = A4 가로에 사방 10mm 여백을 두고 회사 쪽 전체를 같은 비율로 줄여 넣음(프린터가 가장자리를 자르지 않게),
+    //       'orig' = 회사 PDF와 같은 1200×750pt
+    const a4 = (S.settings.print || {}).keSize !== 'orig';
+    const PW = a4 ? 841.89 : KE.W, PH = a4 ? 595.28 : KE.H, M = 28.35;
+    const CW = X[X.length - 1] - X[0], CH = 61 + 29 + KE.first * 24 - 30; // 표 너비 1114, 첫 쪽 내용 높이(제목~마지막 줄)
+    const k = a4 ? Math.min((PW - 2 * M) / CW, (PH - 2 * M) / Math.max(CH, 20 + 29 + KE.next * 24 - 20)) : 1;
+    const ox = a4 ? (PW - CW * k) / 2 - X[0] * k : 0, oy = a4 ? M - 20 * k : 0;
+    const px = x => ox + x * k, py = y => oy + y * k;
+    const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: [PH, PW], compress: true });
     doc.setProperties({ title: 'Flight Log Report', creator: 'Pilot Logbook' });
-    doc.setLineCap('butt'); doc.setLineWidth(1); doc.setDrawColor(204, 204, 204);
-    const GRAY = () => doc.setFillColor(204, 204, 204);
+    doc.setLineCap('butt'); doc.setLineWidth(k); doc.setDrawColor(204, 204, 204); doc.setTextColor(0, 0, 0);
+    const rect = (x, y, w, h) => { doc.setFillColor(204, 204, 204); doc.rect(px(x), py(y), w * k, h * k, 'F'); };
+    const text = (t, x, y) => doc.text(t, px(x), py(y));
+    const line = (x1, y1, x2, y2) => doc.line(px(x1), py(y1), px(x2), py(y2));
+    const font = (style, size) => { doc.setFont('helvetica', style); doc.setFontSize(size * k); };
     d.pages.forEach((pr, n) => {
-      if (n) doc.addPage([KE.H, KE.W], 'landscape');
+      if (n) doc.addPage([PH, PW], 'landscape');
       let top = 20; // 둘째 쪽부터 머리줄 위치 (회사: 750-730)
       if (n === 0) {
-        GRAY(); doc.rect(20, 30, 630, 29, 'F'); doc.rect(650, 30, 483, 29, 'F');
-        doc.setTextColor(0, 0, 0);
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text('Flight Log Report', 275, 49.69);
-        doc.setFontSize(10); doc.text(d.info, 655, 47.96);
+        rect(20, 30, 630, 29); rect(650, 30, 483, 29);
+        font('bold', 15); text('Flight Log Report', 275, 49.69);
+        font('bold', 10); text(d.info, 655, 47.96);
         top = 61;
       }
       // 머리줄: 회색 칸 (높이 29), 글자 위치는 회사 PDF 그대로
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+      font('normal', 10);
       KE.HEAD.forEach((lab, i) => {
-        GRAY(); doc.rect(X[i], top, X[i + 1] - X[i], 29, 'F');
+        rect(X[i], top, X[i + 1] - X[i], 29);
         const ys = lab.length === 2 ? [top + 12.14, top + 23.78] : [top + 17.96];
-        lab.forEach((t, k) => doc.text(t, KE.HX[i][k], ys[k]));
+        lab.forEach((t, j) => text(t, KE.HX[i][j], ys[j]));
       });
       // 기록 줄: 높이 24, 글자 왼쪽+8 · 줄 위에서 15.46, 칸마다 양옆 세로선과 아래 가로선
       let y = top + 29;
       pr.forEach(r => {
         r.forEach((v, i) => {
-          if (v) doc.text(String(v), X[i] + 8, y + 15.46);
-          doc.line(X[i], y, X[i], y + 24.5); doc.line(X[i] - 0.5, y + 24, X[i + 1] + 0.5, y + 24); doc.line(X[i + 1], y, X[i + 1], y + 24.5);
+          if (v) text(String(v), X[i] + 8, y + 15.46);
+          line(X[i], y, X[i], y + 24.5); line(X[i] - 0.5, y + 24, X[i + 1] + 0.5, y + 24); line(X[i + 1], y, X[i + 1], y + 24.5);
         });
         y += 24;
       });
