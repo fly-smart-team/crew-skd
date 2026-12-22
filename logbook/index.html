@@ -295,7 +295,7 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .kr .kr-title th{background:#cccccc;height:29pt;border-color:#ccc}
 .kr .kr-t{text-align:center;font-size:15pt;font-weight:700;padding:0}
 .kr .kr-who{text-align:left;font-size:10pt;font-weight:700;padding:0;white-space:pre}
-@media screen{.print-area .kdoc{zoom:.62}}
+@media screen{.print-area .kpage{display:contents}.print-area .kdoc{zoom:.62}}
 @media screen and (max-width:700px){.print-area .kdoc{zoom:.23}}
 @media screen and (min-width:701px) and (max-width:1180px){.print-area .kdoc{zoom:.48}}
 /* 회사 Flight Log — 회사 AFLIS 출력과 같은 A4 세로 문서 (회사 출력물 사진에서 잰 mm). 높이는 app.js drawCompanyDoc의 값과 같게 */
@@ -336,8 +336,11 @@ table.co td.co-empty{color:var(--mute);text-align:center}
   .print-area{overflow:visible;margin:0}
   .lb-page{min-width:0;margin:0;padding:0;border-radius:0;page-break-after:always;break-after:page;zoom:1}
   .cdoc{margin:0;zoom:1;page-break-after:always;break-after:page}
-  .kdoc{margin:0;zoom:1;page-break-after:always;break-after:page}
-  .kdoc:last-child{page-break-after:auto;break-after:auto}
+  /* 회사 Flight Log Report: 브라우저(특히 iPad Safari)는 쪽 크기를 무시하고 A4 세로로 찍으므로,
+     회사 PDF처럼 A4 세로 종이에 90° 돌려 62%로 넣음 (Safari 머리말·꼬리말 여백 안) (가로로 돌려 보면 회사 출력과 같음) */
+  .kpage{display:block;position:relative;width:520pt;height:756pt;margin:0 auto;overflow:hidden;page-break-after:always;break-after:page;page-break-inside:avoid;break-inside:avoid}
+  .kpage:last-child{page-break-after:auto;break-after:auto}
+  .kdoc{position:absolute;left:0;top:0;margin:0;zoom:1;transform-origin:0 0;transform:translate(27pt,750pt) rotate(-90deg) scale(.62)}
   .cdoc:last-child{page-break-after:auto;break-after:auto}
   .lb-page:last-child{page-break-after:auto;break-after:auto}
 }

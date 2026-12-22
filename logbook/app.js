@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.14'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.15'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -849,7 +849,7 @@
           <button class="btn" id="prKeShare">공유 · 파일 저장</button>` : '<button class="btn pri" id="prPrint">인쇄 / PDF로 저장</button>'}
           <button class="btn" id="prCsv">CSV (엑셀)</button>
         </div>
-        ${po.format === 'company' ? '<p class="help">회사 양식은 앱이 <b>회사 PDF와 같은 PDF 파일</b>(1200×750pt 가로, 같은 글꼴·칸·줄)을 직접 만듭니다. 브라우저 인쇄는 쪽 크기를 무시해서 잘리고 주소·날짜가 찍히기 때문입니다. 기본은 <b>A4 가로</b>에 사방 10mm 여백을 두고 회사 쪽 전체를 같은 비율로 줄여 넣어 프린터가 가장자리를 자르지 않습니다. 열린 PDF에서 공유(⬆︎) → <b>프린트</b>를 누르세요(용지 A4, 크기 100%).</p>' : `<p class="help">PDF로 저장: 인쇄 화면에서 프린터를 <b>PDF로 저장</b>으로 고르세요. 용지는 A4 가로로 맞춰집니다. 시작일 이전 기록과 이월 누계는 첫 페이지의 "이전 페이지까지"에 들어갑니다.</p>`}
+        ${po.format === 'company' ? '<p class="help">회사 양식은 앱이 <b>회사 PDF와 같은 PDF 파일</b>(1200×750pt 가로, 같은 글꼴·칸·줄)을 직접 만듭니다. Safari 공유 메뉴의 프린트(웹페이지 인쇄)도 이제 잘리지 않게 A4 세로에 90° 돌려 들어가지만, 위아래에 주소·날짜가 찍히고 조금 작아집니다. 회사와 똑같이 뽑으려면 아래 버튼을 쓰세요. 기본은 <b>A4 가로</b>에 사방 10mm 여백을 두고 회사 쪽 전체를 같은 비율로 줄여 넣어 프린터가 가장자리를 자르지 않습니다. 열린 PDF에서 공유(⬆︎) → <b>프린트</b>를 누르세요(용지 A4, 크기 100%).</p>' : `<p class="help">PDF로 저장: 인쇄 화면에서 프린터를 <b>PDF로 저장</b>으로 고르세요. 용지는 A4 가로로 맞춰집니다. 시작일 이전 기록과 이월 누계는 첫 페이지의 "이전 페이지까지"에 들어갑니다.</p>`}
       </div>
       <div id="prPages" class="print-area"></div>`;
     const save = patch => saveSettings({ print: Object.assign({}, S.settings.print, patch) }).then(drawPrint);
@@ -920,7 +920,7 @@
     let st = document.getElementById('pageStyle');
     if (!st) { st = document.createElement('style'); st.id = 'pageStyle'; document.head.appendChild(st); }
     // 회사 양식은 쪽 크기를 문서가 그대로 채우므로 여백 0 (portrait: 'oz' 세로, 'ke' 가로)
-    st.textContent = portrait === 'oz' || portrait === true ? '@page{size:A4 portrait;margin:0}' : portrait === 'ke' ? '@page{size:1200pt 750pt;margin:0}' : '@page{size:A4 landscape;margin:8mm}';
+    st.textContent = portrait === 'oz' || portrait === true ? '@page{size:A4 portrait;margin:0}' : portrait === 'ke' ? '@page{size:A4 portrait;margin:0}' : '@page{size:A4 landscape;margin:8mm}';
   }
 
   /**
@@ -1076,7 +1076,7 @@
         <tr class="kr-head">${KE.HEAD.map(c => `<th>${c.map(esc).join('<br>')}</th>`).join('')}</tr>
         ${pr.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}
       </table>`;
-    $('prPages').innerHTML = d.pages.map((pr, n) => `<section class="kdoc${n ? ' kdoc-next' : ''}">${table(pr, n === 0)}</section>`).join('');
+    $('prPages').innerHTML = d.pages.map((pr, n) => `<div class="kpage"><section class="kdoc${n ? ' kdoc-next' : ''}">${table(pr, n === 0)}</section></div>`).join('');
     $('prInfo').textContent = `회사 Flight Log Report · ${d.rows.length}편 · ${d.pages.length}쪽 · 회사 PDF와 같은 PDF를 만들어 엽니다(1200×750pt 가로, 첫 쪽 26줄 · 다음 쪽 28줄) · RO·RI는 GMT(UTC)`;
     ensureJsPdf().catch(() => {});
   }
