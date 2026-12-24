@@ -743,3 +743,24 @@ test('두 기기에서 같은 스케줄을 가져와 겹친 예정 비행은 하
   assert.deepEqual(L.duplicatePlanned(list).map(e => e.id), ['b2']); // 어느 기기에서나 id가 가장 작은 a1을 남김
   assert.deepEqual(L.duplicatePlanned([p('x'), p('y', { logDate: '2026-12-09' })]), []);
 });
+
+// AOC FLIGHT LOG 3/3 화면 (합성 값): 시각 4개가 한 줄에 붙어 읽히고, INPUT OOOI 줄은 빗금, 비행시간 라벨은 FLT
+const flightLog = () => [
+  tok('AOC', 150, 240, 557), tok('FLIGHTLOG', 335, 645, 557), tok('3/3', 795, 880, 565),
+  tok('0UT', 180, 272, 610), tok('OFF', 340, 425, 610), tok('ON', 495, 550, 610), tok('IN', 645, 700, 610),
+  tok('21150125021502257', 180, 765, 662),          // 0115 0125 0215 0227: 맨앞 0을 2로, 글자 하나를 더 붙여 읽은 경우
+  tok('BLOCK', 310, 460, 712), tok('FLT', 555, 640, 712),
+  tok('8112', 310, 430, 762), tok('050', 555, 672, 762),
+  tok('INPUT', 155, 300, 862), tok('OOOI', 345, 460, 862),
+  tok('OUT', 155, 240, 910), tok('OFF', 312, 400, 910), tok('ON', 468, 520, 910), tok('IN', 620, 670, 910),
+  tok('115/0125/', 155, 440, 960), tok('0215/0227', 465, 735, 958)
+];
+test('AOC FLIGHT LOG 화면: 붙어 읽힌 시각과 빗금 줄을 BLOCK·FLT로 검산해 읽음', () => {
+  const r = L.parseOOOI(flightLog());
+  assert.equal(r.isOOOIPage, true);
+  assert.equal(r.layout, 'flightlog');
+  const c = m => String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0');
+  assert.deepEqual([r.out, r.off, r.on, r.in].map(c), ['0115', '0125', '0215', '0227']);
+  assert.equal(r.block, 72); assert.equal(r.flight, 50);
+  assert.ok(r.notes.some(n => n.field === 'flightID' && /FLIGHT LOG 화면에는/.test(n.message)));
+});

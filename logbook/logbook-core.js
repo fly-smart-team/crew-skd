@@ -320,7 +320,7 @@
   /** 라벨 찾기 */
   function findLabels(words) {
     const labels = [];
-    let header = false;
+    let header = false, flightLog = false;
     const used = new Set();
     const fuzzy = (k, t) => k === t || (t.length >= 5 && editDistance(k, t) <= 1);
     const simple = { OUT: 'out', OFF: 'off', ON: 'on', IN: 'in', UTC: 'utc', DATE: 'date' };
@@ -331,6 +331,9 @@
       const next = rightNeighbor(words, w, 3);
       const nk = next ? next.text.toUpperCase() : '';
       if (fuzzy(k, 'STATUS') || k === 'OOOI') { header = true; continue; }
+      // AOC FLIGHT LOG 화면 (A321 등): 제목 "FLIGHT LOG"는 라벨이 아님, 비행시간 라벨은 "FLT"
+      if (/FL.?GHTL[O0]G/.test(k) || (fuzzy(k, 'FLIGHT') && labelKey(nk) === 'LOG')) { header = true; flightLog = true; if (next && labelKey(nk) === 'LOG') used.add(next); continue; }
+      if (k === 'FLT' && [...w.text].length === 3) { labels.push({ kind: 'flight', w, cx: cxOf(w) }); continue; }
       if (/^FL[I]?GHT[I][DO]$/.test(k)) { // "FLIGHTID"처럼 붙어서 읽힘
         flights.push({ w, isID: true, span: [w.x0, w.x1] });
         continue;
@@ -363,7 +366,48 @@
       const kind = f.isID || (flights.length === 2 && i === 0) ? 'flightID' : 'flight';
       labels.push({ kind, w: f.w, cx: (f.span[0] + f.span[1]) / 2 });
     });
-    return { labels, header };
+    return { labels, header, flightLog };
+  }
+
+  /**
+   * AOC FLIGHT LOG 화면: OUT OFF ON IN 아래 시각 4개가 한 줄("0448 0510 0830 0842", OCR이 붙여 읽기도 함),
+   * 아래 INPUT OOOI 줄은 "0448/0510/0830/0842". 각 칸의 후보 글자 목록을 돌려줌 (BLOCK·FLT 검산으로 고름)
+   */
+  function flightLogTimes(words, labels) {
+    const out = { out: [], off: [], on: [], in: [] };
+    const sameLine = (a, b) => Math.abs(a.midY - b.midY) <= Math.max(a.h, b.h) * 0.6;
+    const put = parts => TIME_FIELDS.slice(0, 4).forEach((k, i) => out[k].push(parts[i]));
+    // 1) 빗금으로 나뉜 줄
+    for (const w of words.filter(x => /\//.test(x.text))) {
+      const line = words.filter(o => /\//.test(o.text) && sameLine(o, w)).sort((a, b) => a.x0 - b.x0);
+      if (line[0] !== w) continue;
+      const parts = line.map(o => nosp(o.text)).join('').replace(/\/+/g, '/').replace(/^\/|\/$/g, '').split('/');
+      if (parts.length === 4 && parts.every(t => t.length >= 3 && t.length <= 5 && digits(t.replace(/[Zz]$/, '')) != null)) put(parts);
+    }
+    // 2) 시각 라벨 줄 바로 아래 숫자 줄
+    const outs = labels.filter(l => l.kind === 'out');
+    for (const lo of outs) {
+      const li = labels.find(l => l.kind === 'in' && sameLine(l.w, lo.w) && l.cx > lo.cx);
+      if (!li) continue;
+      const h = lo.w.h, cw = charW(lo.w);
+      const below = words.filter(w => w.midY - lo.w.midY > h * 0.45 && w.midY - lo.w.midY < h * 2.8 && w.x1 > lo.w.x0 - cw * 1.5 && w.x0 < li.w.x1 + cw * 2);
+      if (!below.length) continue;
+      const y = Math.min(...below.map(w => w.midY));
+      const line = below.filter(w => Math.abs(w.midY - y) <= w.h * 0.6).sort((a, b) => a.x0 - b.x0);
+      if (line.some(w => /\//.test(w.text))) continue;
+      const toks = line.map(w => nosp(w.text)).filter(Boolean);
+      if (toks.length === 4) { put(toks); continue; }
+      const d = digits(toks.join(''));
+      if (!d || d.length < 14 || d.length > 18) continue;
+      // 붙어 읽힌 숫자를 3~5자리 네 칸으로 나누는 모든 방법
+      const n = d.length;
+      for (let a = 3; a <= 5; a++) for (let b = 3; b <= 5; b++) for (let c = 3; c <= 5; c++) {
+        const e = n - a - b - c;
+        if (e < 3 || e > 5) continue;
+        put([d.slice(0, a), d.slice(a, a + b), d.slice(a + b, a + b + c), d.slice(a + b + c)]);
+      }
+    }
+    return out;
   }
 
   /* ---------- 칸별 후보값 (OCR 오독 보정) ---------- */
@@ -479,15 +523,23 @@
     // 여러 번 읽은 결과(배율·기울기 보정을 달리한 OCR)를 한꺼번에 받을 수 있음
     const sets = Array.isArray(tokens[0]) ? tokens : [tokens];
     const texts = {}; // 칸 → 읽은 글자들
+    const prefer = {}; // FLIGHT LOG 화면: 메모에 보여 줄 대표 글자 (나눠 본 후보 전부 대신)
     for (const set of sets) {
       const words = mergeFragments(toWords(set));
-      const { labels, header } = findLabels(words);
+      const { labels, header, flightLog } = findLabels(words);
       if (header) r.isOOOIPage = true;
       const found = pairLabels(labels, words);
+      if (flightLog) {
+        // FLIGHT LOG 화면: 시각 칸은 줄 단위로 읽은 후보로 (라벨 바로 아래 짝짓기는 붙어 읽힌 숫자를 못 나눔)
+        const ft = flightLogTimes(words, labels);
+        for (const k of ['out', 'off', 'on', 'in']) if (ft[k].length) { delete found[k]; (texts[k] = texts[k] || []).push(...ft[k]); if (!prefer[k]) prefer[k] = ft[k][0]; }
+        r.layout = 'flightlog';
+      }
       if (TIME_FIELDS.filter(k => found[k]).length >= 3) r.isOOOIPage = true;
       for (const k in found) (texts[k] = texts[k] || []).push(found[k]);
     }
     for (const k in texts) r.raw[k] = texts[k].join(' / ');
+    Object.assign(r.raw, prefer);
 
     const vote = (k, fn) => {
       const counts = new Map();
@@ -508,7 +560,7 @@
       r.destination = resolveAirport(routes[0][1], 'destination', db, r.notes);
     }
     for (const f of ['flightID', 'origin', 'destination']) {
-      if (r[f] == null) r.notes.push(note(f, 'missing', `${FIELD_LABEL[f]}을(를) 읽지 못했습니다`));
+      if (r[f] == null) r.notes.push(note(f, 'missing', r.layout === 'flightlog' ? `FLIGHT LOG 화면에는 ${FIELD_LABEL[f]}이(가) 없습니다. 직접 넣거나 예정 비행에서 찍으세요` : `${FIELD_LABEL[f]}을(를) 읽지 못했습니다`));
     }
 
     // 시각: 모든 읽기의 후보를 합쳐서 검산으로 고름

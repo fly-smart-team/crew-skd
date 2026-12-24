@@ -1,6 +1,6 @@
 # 조종사 전자 로그북 (웹앱)
 
-ACARS **AOC OOOI STATUS** 화면을 찍으면 OUT/OFF/ON/IN이 자동으로 들어가는 로그북입니다.
+ACARS **AOC OOOI STATUS** 또는 **AOC FLIGHT LOG** 화면을 찍으면 OUT/OFF/ON/IN이 자동으로 들어가는 로그북입니다.
 iPad Safari에서 열어 **홈 화면에 추가**해 쓰는 웹앱(PWA)이라 설치 파일이나 Mac이 필요 없습니다.
 
 **주소:** https://fly-smart-team.github.io/crew-skd/logbook/
@@ -23,7 +23,8 @@ iPad Safari에서 열어 **홈 화면에 추가**해 쓰는 웹앱(PWA)이라 �
 
 ## 비행 후
 
-1. MCDU에서 AOC › OOOI STATUS 화면을 띄웁니다.
+1. MCDU에서 AOC › OOOI STATUS 화면(또는 AOC FLIGHT LOG 3/3 화면)을 띄웁니다.
+   - FLIGHT LOG 화면은 OUT OFF ON IN이 한 줄, 아래 INPUT OOOI 줄(0448/0510/0830/0842), BLOCK · FLT로 읽고 검산합니다. 이 화면에는 편명·노선이 없으므로 스케줄의 예정 비행(OUT ±2시간)에 연결되거나 직접 넣습니다.
 2. **OOOI 화면 찍기** → 카메라로 찍거나 사진 보관함에서 고릅니다.
 3. 확인 화면에서 사진과 값을 비교하고, **등록부호(HL)**와 **T/O·L/D(PF/PM/이륙만/착륙만)**를 고른 뒤 저장합니다.
    - 주황색 테두리 칸 = 오독을 검산으로 고친 칸 또는 확인이 필요한 칸

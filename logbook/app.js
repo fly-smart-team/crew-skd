@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.16'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.17'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -258,7 +258,7 @@
     if (!v.items.length) {
       const empty = filtering ? '조건에 맞는 기록이 없습니다.'
         : LV.tab === 'up' ? '오늘과 앞으로 예정된 비행이 없습니다.<br><b>+ › 스케줄 가져오기</b>로 비행을 미리 넣어 두거나, 비행 후 <b>OOOI 화면 찍기</b>를 하세요.'
-          : LV.tab === 'rec' ? '저장한 기록이 없습니다.<br>비행 후 MCDU의 <b>AOC › OOOI STATUS</b> 화면을 <b>OOOI 화면 찍기</b>로 찍으세요.'
+          : LV.tab === 'rec' ? '저장한 기록이 없습니다.<br>비행 후 MCDU의 <b>AOC › OOOI STATUS</b> 또는 <b>AOC FLIGHT LOG</b> 화면을 <b>OOOI 화면 찍기</b>로 찍으세요.'
             : '아직 기록이 없습니다.';
       board.innerHTML = stashHtml() + peopleHtml + sumHtml + staleHtml + `<p class="empty">${empty}</p>`;
     } else {
@@ -1851,7 +1851,7 @@
       const r = await runScan(file, captured, !!captured);
       if (!r) {
         busy(false);
-        toast('AOC OOOI STATUS 화면을 찾지 못했습니다. 화면이 잘 보이게 다시 찍어 주세요.', 6000);
+        toast('OOOI 화면(AOC OOOI STATUS 또는 FLIGHT LOG)을 찾지 못했습니다. 화면이 잘 보이게 다시 찍어 주세요.', 6000);
         return;
       }
       // 스케줄에서 가져온 예정 비행이 있으면 거기에 시각을 채움 (역할·기장 이름·승무원 유지)
