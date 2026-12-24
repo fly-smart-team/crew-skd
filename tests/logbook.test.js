@@ -814,3 +814,15 @@ test('Crew Roster PDF: 칸 읽기 · 월 합계 · 3 Pilots · 편승', () => {
   assert.equal(r2.updated.length, 3); // 사번 보완
   assert.equal(r2.updated[0].crewList[0].emp, '9000002');
 });
+
+const DF = require('../logbook/logbook-defect.js');
+test('결함 문구 한글 → 영문 (정비 용어집)', () => {
+  assert.deepEqual(DF.translate('상승 중 1번 엔진 진동 높음'), { text: 'DURING CLIMB NO.1 ENG VIBRATION HIGH', rest: [], complete: true });
+  assert.equal(DF.translate('2번 팩 고장 경고등 들어옴').text, 'NO.2 PACK FAULT WARNING LIGHT ILLUMINATED');
+  assert.equal(DF.translate('기장석 앞유리 와이퍼 작동 안 함').text, 'CAPT SIDE WINDSHIELD WIPER INOP');
+  assert.equal(DF.translate('양쪽 화물칸 문 표시등 깜빡임').text, 'BOTH CARGO DOOR LIGHT FLICKERING'); // 한 글자 말은 낱말일 때만
+  assert.equal(DF.translate('순항 중 ECAM HYD G RSVR LO AIR PRESS 메시지 간헐적으로 뜸').text, 'DURING CRUISE ECAM HYD G RSVR LO AIR PRESS MSG INTERMITTENTLY DISPLAYED');
+  const r = DF.translate('좌측 엔진 쿵쾅거림');
+  assert.equal(r.complete, false);
+  assert.deepEqual(r.rest, ['쿵쾅거림']);
+});

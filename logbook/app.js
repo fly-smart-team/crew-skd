@@ -1,12 +1,12 @@
 /* 조종사 전자 로그북 — 화면 */
 (function () {
   'use strict';
-  const L = window.LOGBOOK, OCR = window.LOGBOOK_OCR, DB = window.LOGBOOK_STORE, DRIVE = window.LOGBOOK_DRIVE, LS = window.LOGBOOK_SKD, ICLOUD = window.LOGBOOK_ICLOUD, CL = window.LOGBOOK_COMPANY;
+  const L = window.LOGBOOK, OCR = window.LOGBOOK_OCR, DB = window.LOGBOOK_STORE, DRIVE = window.LOGBOOK_DRIVE, LS = window.LOGBOOK_SKD, ICLOUD = window.LOGBOOK_ICLOUD, CL = window.LOGBOOK_COMPANY, DF = window.LOGBOOK_DEFECT;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.21'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.22'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1906,6 +1906,12 @@
       </div></div>
       <div class="sec"><h3>DEFECT and WORK ORDER</h3>
         <textarea data-ml="defects" rows="3" class="ml-def" placeholder="결함·의심 사항을 영문 대문자로 구체적으로 (객실 결함은 객실일지)">${esc(m.defects || '')}</textarea>
+        <div class="ml-ko">
+          <label for="mlKo">한글로 쓰고 영어로 바꾸기</label>
+          <textarea id="mlKo" rows="2" placeholder="예) 상승 중 2번 팩 고장 경고등 들어옴">${esc(m.defectsKo || '')}</textarea>
+          <div class="actions" style="margin:6px 0 0"><button type="button" class="btn sm pri" id="mlTr">영어로 바꿔 넣기</button><button type="button" class="btn sm" id="mlGoogle">Google 번역에서 열기</button></div>
+          <p class="help" id="mlTrNote" style="margin:4px 0 0">정비 용어집(ENG · INOP · LH/RH · NO.1 …)으로 먼저 바꾸고, 모르는 말이 남으면 기기에 번역 기능이 있을 때 그것을 씁니다. 바뀐 문장은 위 결함 칸에 한 줄로 더해지니 확인해서 고치세요.</p>
+        </div>
         <div class="actions" style="margin:8px 0 0"><button type="button" class="btn sm" id="mlDefer">Crew defer 문구 넣기</button></div>
         <p class="help" id="mlDefHelp" style="margin-bottom:0">항목마다 한 줄 (ITEM 1, 2…). ATA CODE는 정비사가 적고, PIC가 직접 적으면 ENTERED BY는 비웁니다. Autoland가 U면 시설 등급(CAT I/II/III)을 함께 적습니다.</p>
         <label class="al-chk"><input type="checkbox" data-mlchk="written" ${m.written ? 'checked' : ''}> 정비기록부에 기입 완료</label>
@@ -1944,6 +1950,48 @@
       toast('MEL 번호(XX-XX-XX)를 고쳐 넣으세요. 정비지원이 없는 공항으로 Divert했고 MEL Crew defer 항목일 때만 씁니다.', 6000);
     });
     if ($('mlRef')) $('mlRef').addEventListener('click', openMlogRef);
+    const ko = $('mlKo');
+    if (ko) ko.addEventListener('input', () => { ml().defectsKo = ko.value; });
+    if ($('mlGoogle')) $('mlGoogle').addEventListener('click', () => {
+      const t = (ko.value || '').trim();
+      if (!t) { toast('한글 결함 내용을 먼저 쓰세요.'); ko.focus(); return; }
+      // 사용자가 누를 때만 Google로 보냄. 번역 결과를 복사해 결함 칸에 붙여 넣기
+      window.open('https://translate.google.com/?sl=ko&tl=en&op=translate&text=' + encodeURIComponent(t), '_blank', 'noopener');
+    });
+    if ($('mlTr')) $('mlTr').addEventListener('click', async () => {
+      const t = (ko.value || '').trim(), note = $('mlTrNote');
+      if (!t) { toast('한글 결함 내용을 먼저 쓰세요.'); ko.focus(); return; }
+      const r = DF.translate(t);
+      let out = r.text, how = '정비 용어집으로 바꿨습니다.';
+      if (!r.complete) {
+        note.textContent = '번역 중…';
+        const dev = await deviceTranslate(r.text); // 용어집으로 바꾼 영어 약어는 그대로 두고 남은 한글만 기기 번역
+        if (dev) { out = dev.toUpperCase(); how = `용어집에 없던 말(${r.rest.join(', ')})은 기기 번역으로 바꿨습니다. 약어로 다듬어 주세요.`; }
+        else how = `바꾸지 못한 말: ${r.rest.join(', ')} — 결함 칸에서 직접 고치거나 "Google 번역에서 열기"를 쓰세요.`;
+      }
+      def.value = (def.value.trim() ? def.value.trim() + '\n' : '') + out;
+      ml().defects = def.value; ml().defectsKo = t;
+      def.dispatchEvent(new Event('input', { bubbles: true }));
+      note.textContent = how; note.classList.toggle('warn-text', !r.complete);
+      refreshMlog(); stashSoon();
+    });
+  }
+
+  /** 브라우저 내장 번역(Chrome Translator API, 기기 안에서 번역). 없거나 실패하면 null */
+  async function deviceTranslate(text) {
+    // 모델 내려받기 등으로 오래 걸리면 기다리지 않고 용어집 결과를 씀
+    return Promise.race([deviceTranslate0(text), new Promise(res => setTimeout(() => res(null), 8000))]);
+  }
+  async function deviceTranslate0(text) {
+    try {
+      if (!('Translator' in self)) return null;
+      const opt = { sourceLanguage: 'ko', targetLanguage: 'en' };
+      if ((await self.Translator.availability(opt)) === 'unavailable') return null;
+      const tr = await self.Translator.create(opt);
+      const out = await tr.translate(text);
+      if (tr.destroy) tr.destroy();
+      return out && !/[\uAC00-\uD7A3]/.test(out) ? out : null;
+    } catch (e) { return null; }
   }
 
   /** 작성 요령 (FCRM 6.3 요약 — 원문이 우선) */
