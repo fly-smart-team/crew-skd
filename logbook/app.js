@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.20'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.21'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -15,7 +15,7 @@
   };
   // [키, 이름, 이륙, 착륙, 그때 정할 역할(fn)] — CRZ·Observer는 이착륙 없이 역할도 바뀜
   const ROLES = [['pf', 'PF (이륙·착륙)', true, true], ['pm', 'PM', false, false], ['to', '이륙만', true, false], ['ld', '착륙만', false, true],
-    ['crz', 'CRZ (순항 교대)', false, false, 'RELIEF'], ['obs', 'Observer', false, false, 'OBS']];
+    ['crz', 'CRZ (순항 교대)', false, false, 'RELIEF'], ['obs', '후방석 · 편승', false, false, 'OBS']];
   const APPROACH_TYPES = ['ILS', 'RNP', 'LOC', 'VOR', 'RNP AR', 'VISUAL'];
 
   const S = { entries: [], settings: Object.assign({}, DEFAULT_SETTINGS), view: 'log', search: '', sync: {}, syncing: false };
@@ -208,10 +208,11 @@
     const sub = [e.aircraftType && !e.isSimulator ? e.aircraftType : '', e.registration, e.isSimulator ? e.fstdType : '',
       e.isSimulator ? '' : L.crewNamesOf(e).slice(0, 2).join(', ')].filter(Boolean).map(esc).join(' · ');
     // Duty는 날짜 아래, T/O·L/D·야간은 시간 아래 — 편명·구간이 잘리지 않게 (가운데 표시는 예정·사진 같은 드문 것만)
-    const duty = e.isSimulator ? 'SIM' : ({ PIC: 'CAP', SIC: 'F/O', PICUS: 'PICUS', RELIEF: 'CRZ', DUAL: 'Dual', OBS: 'OBS' }[L.fnOf(e)] || '') +
-      (L.instructingOf(e) ? ' IP' : '') + (e.examining ? ' 평가' : '') + (() => { const c = e.isSimulator ? '' : keDuty(e); return /^([23]|S[CDF]$)/.test(c) ? ' ' + c : ''; })();
+    const dc = e.isSimulator ? '' : keDuty(e), dh = !e.isSimulator && (e.deadhead || /^\d?(A|EX)$/.test(dc));
+    const duty = e.isSimulator ? 'SIM' : dh ? '편승' : L.fnOf(e) === 'OBS' ? 'OBS' + (dc && dc !== 'O' ? ' ' + dc : '') : ({ PIC: 'CAP', SIC: 'F/O', PICUS: 'PICUS', RELIEF: 'CRZ', DUAL: 'Dual' }[L.fnOf(e)] || '') +
+      (L.instructingOf(e) ? ' IP' : '') + (e.examining ? ' 평가' : '') + (/^([23]|S[CDF]$)/.test(dc) ? ' ' + dc : '');
     const badges = e.planned ? [
-      '<span class="badge plan">예정</span>',
+      '<span class="badge plan">예정</span>', dh ? '<span class="badge" title="편승 (Deadhead) — 비행시간에 넣지 않음">DH</span>' : '',
       e.roleSure === false ? '<span class="badge warn">역할 확인</span>' : ''
     ].join('') : (e.mlog && e.mlog.defects ? '<span class="badge warn" title="정비기록부 결함 기록">결함</span>' : '') + (e.hasPhoto ? '<span class="badge" title="스캔 사진 있음"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="사진 있음" role="img"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>' : '');
     const cnt = n => (n > 1 ? '×' + n : '');
@@ -356,6 +357,43 @@
   const ctx = () => ({ airports, aircraft: S.settings.aircraft });
   const fmtDate = ms => new Date(ms).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
 
+  /** CWP 머리말 월 합계(FLY·TVL) 보관 — 요약 탭에서 앱 기록과 대조 */
+  async function saveRosterTotals(month, t) {
+    const all = Object.assign({}, S.settings.rosterTotals || {});
+    all[month] = Object.assign({}, t, { at: Date.now() });
+    const keep = Object.keys(all).sort().slice(-6).reduce((o, k) => ((o[k] = all[k]), o), {});
+    await saveSettings({ rosterTotals: keep });
+  }
+  /** 회사 스케줄 월 합계 ↔ 앱: 기록한 비행 블록 + 아직 예정인 비행 STD~STA, 편승은 따로 */
+  function rosterCompare(month) {
+    const t = (S.settings.rosterTotals || {})[month];
+    if (!t) return null;
+    const ym = month.slice(0, 4) + '-' + month.slice(4);
+    let logged = 0, planned = 0, dh = 0, nLog = 0, nPlan = 0;
+    for (const e of S.entries) {
+      if (e.deleted || e.isSimulator || !(e.logDate || '').startsWith(ym)) continue;
+      const isDh = e.deadhead || /^\d?(A|EX)$/.test(keDuty(e) || '');
+      const m = e.planned ? (e.schedOut != null && e.schedIn != null ? Math.round((e.schedIn - e.schedOut) / 60000) : 0) : (e.block || 0);
+      if (isDh) dh += m;
+      else if (L.fnOf(e) === 'OBS') continue;
+      else if (e.planned) { planned += m; nPlan++; } else { logged += m; nLog++; }
+    }
+    return { month, t, logged, planned, dh, nLog, nPlan, diff: logged + planned - t.fly };
+  }
+  function rosterCard() {
+    const months = Object.keys(S.settings.rosterTotals || {}).sort().slice(-2).reverse();
+    if (!months.length) return '';
+    const h = L.hmm, sg = v => (v === 0 ? '<span class="state ok">✓ 같음</span>' : `<span class="state warn">${v > 0 ? '+' : '−'}${h(Math.abs(v))}</span>`);
+    return `<div class="rec roster-cmp"><b>회사 스케줄 대조</b><br><span class="help">CWP Crew Roster 머리말 합계 ↔ 앱 (기록 + 남은 예정)</span>
+      <table class="kv"><tbody>${months.map(m => { const c = rosterCompare(m); return `
+        <tr><td colspan="2"><b>${+m.slice(0, 4)}년 ${+m.slice(4)}월</b></td></tr>
+        <tr><td>회사 FLY</td><td>${h(c.t.fly)}</td></tr>
+        <tr><td>앱 기록 ${c.nLog}편 + 예정 ${c.nPlan}편</td><td>${h(c.logged)} + ${h(c.planned)}</td></tr>
+        <tr><td>차이</td><td>${sg(c.diff)}</td></tr>
+        <tr><td>회사 TVL / 앱 편승</td><td>${h(c.t.tvl || 0)} / ${h(c.dh)}</td></tr>`; }).join('')}</tbody></table>
+      <p class="help">기록한 비행은 실제 블록, 예정은 스케줄 STD~STA로 셉니다. 차이가 나면 빠진 비행·겹친 기록이 있는지 보세요.</p></div>`;
+  }
+
   function renderSummary() {
     const st = S.settings, c = st.carry || {};
     const tot = L.totalsFull(S.entries, c, null, ctx());
@@ -393,6 +431,7 @@
           ${last ? `<p class="help">최근 Check: <b>${esc(coDate(last.date))}</b> ${esc(last.course)}${last.kind ? ' · ' + esc(last.kind) : ''}</p>` : ''}
         </div>`;
         })()}
+        ${rosterCard()}
         ${st.showFaa ? `<div class="rec">
           <b>FAA — 야간 90일</b><br>${state(faa.night.isCurrent, '충족', '미달 (이륙·완전 정지 착륙 각 3회)')}
           <p class="help">일몰 1시간 후 ~ 일출 1시간 전 기준<br>이륙 ${faa.night.takeoffs} · 착륙 ${faa.night.landings}</p>
@@ -946,7 +985,7 @@
         `${iata(e.origin)}-${iata(e.destination)}`, e.irregular || '', dutyOf(e), stamp(e.out), stamp(e.in), h(e.block || 0), h(e.flight || 0), h(e.night || 0), h(e.instrument || 0),
         e.takeoffs > 0 ? '*' : '', e.landings > 0 ? '*' : '']);
     const month = end.slice(0, 7);
-    const deadhead = S.entries.filter(e => !e.deleted && !e.planned && (e.logDate || '').startsWith(month) && /^\d?(A|EX)$/i.test(e.duty || '')).reduce((a, e) => a + (e.block || 0), 0);
+    const deadhead = S.entries.filter(e => !e.deleted && !e.planned && (e.logDate || '').startsWith(month) && (e.deadhead || /^\d?(A|EX)$/i.test(keDuty(e) || ''))).reduce((a, e) => a + (e.block || 0), 0);
     // 회사 출력은 '1년 이내'라도 한 주기 전 정기 Check까지 보여 줌(예: AFLIS 2026/12/02에 2025/10/26 포함) → 14개월
     const since = (() => { const t = new Date(Date.UTC(+end.slice(0, 4), +end.slice(5, 7) - 1 - 14, +end.slice(8, 10))); return t.toISOString().slice(0, 10); })();
     const checks = (st.checks || []).filter(x => x.date > since && x.date <= end).sort((a, b) => a.date.localeCompare(b.date));
@@ -1030,20 +1069,35 @@
   }
   /** 근무 패턴 (FCRM 6.3 Note): '' 2 Pilots, '2' 2 Sets(앞에 2), '3' 3 Pilots(앞에 3), 'S' 시험비행(SC·SD·SF) */
   const DUTY_PATTERNS = [['', '2 Pilots (기본)'], ['2', '2 Sets'], ['3', '3 Pilots'], ['S', '시험비행']];
-  const DUTY_BASES = ['C', 'D', 'E', 'F', 'L', 'SL', 'R', 'T', 'P', 'Q', 'K', 'M', 'G', 'J', 'U', 'Z', 'X', 'V', 'A', 'O'];
-  /** 역할 → 기본 코드: 기장 C(교관 L · 심사관 K), 부기장 F, 감독받는 기장 R, 교육 T, 순항 교대는 기장이면 D(Relief Captain) 부기장이면 F, 옵저버 O */
+  /** 조종석 근무 코드 (FOM 13.17 · FCRM 6.3) */
+  const COCKPIT_BASES = ['C', 'D', 'E', 'F', 'L', 'H', 'R', 'T', 'P', 'Q', 'M', 'G', 'J', 'U'];
+  /** 조종실 밖(후방석 · 객실) 근무 형태: [코드, 이름, 설명, 자리 이름] — 근무 패턴 앞자리(2·3)를 붙이지 않음 */
+  const REAR_TYPES = [
+    ['K', '평가 · 심사', '위촉심사관 · 운항자격심사관 · 운항감독 (후방석)', '평가관'],
+    ['Z', 'Line Audit · 품질감독', '품질감독관 (후방석)', 'Line Audit'],
+    ['O', '옵저버', 'Observation', '옵저버'],
+    ['SL', '선임교관 Jump Seat', '선임비행교관 Jump Seat 임무', '선임교관'],
+    ['V', '관찰훈련', '검열운항승무원 자격획득 후방석 관찰훈련', '관찰훈련'],
+    ['X', 'Observer (조종사 확인)', 'Observer', 'Observer'],
+    ['A', '편승 (Deadhead)', 'Deadhead Transportation Crew (Extra)', '편승']
+  ];
+  const REAR_BASES = REAR_TYPES.map(x => x[0]);
+  const DUTY_BASES = COCKPIT_BASES.concat(REAR_BASES);
+  const rearInfo = c => REAR_TYPES.find(x => x[0] === c) || null;
+  /** 역할 → 기본 코드: 기장 C(교관 L · 조종석 심사 H), 부기장 F, 감독받는 기장 R, 교육 T, 순항 교대는 기장이면 D(Relief Captain) 부기장이면 F, 조종실 밖은 고른 근무 형태(기본 옵저버 O · 편승 A) */
   function baseDutyCode(e) {
     const f = L.fnOf(e);
-    if (f === 'PIC') return L.instructingOf(e) ? 'L' : e.examining ? 'K' : 'C';
+    if (f === 'PIC') return L.instructingOf(e) ? 'L' : e.examining ? 'H' : 'C';
     if (f === 'SIC') return 'F';
     if (f === 'PICUS') return 'R';
     if (f === 'DUAL') return 'T';
-    if (f === 'OBS') return 'O';
+    if (f === 'OBS') return e.rearDuty || (e.deadhead ? 'A' : 'O');
     if (f === 'RELIEF') { const c = L.careerAt(S.settings.careers, e.logDate || todayIn(S.settings.tz)); return c && c.fn !== 'PIC' ? 'F' : 'D'; }
     return '';
   }
   function withPattern(base, pat) {
     if (!base) return '';
+    if (REAR_BASES.includes(base)) return base;
     if (pat === 'S') return ['C', 'D', 'F'].includes(base) ? 'S' + base : base;
     return (pat || '') + base;
   }
@@ -1281,6 +1335,7 @@
       e.pilots = buildPilots(e, pat);
       const rk = p => (p.me ? rankOf({ duty: autoDutyCode(e, pat) }) : p.name ? rankOf(p) : 100); // 기장 먼저, 빈 줄은 끝
       e.pilots.sort((a, b) => rk(a) - rk(b));
+      mutatePilots(e);
       if (e.crewTO == null && e.crewLD == null) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; }
     } else e.pilots = e.pilots.map(p => Object.assign({}, p));
     return { dutyPat: pat, dutyManual: !!e.dutyCode && e.dutyCode !== autoDutyCode(e, pat), patTouched: !!e.dutyPattern || e.pilots.length > 2 };
@@ -1324,7 +1379,7 @@
   /** 예정 비행 → 기록할 초안 (역할·기장 이름은 스케줄 것을 유지) */
   function planDraft(e) {
     if (!e.approachType && !e.approaches) e = Object.assign({}, e, { approaches: 1, approachType: 'ILS' });
-    return draftFrom(e, { fromPlan: true, fnTouched: true, outDate: e.schedOut != null ? utcDate(e.schedOut) : utcDate(Date.now()), role: null });
+    return draftFrom(e, { fromPlan: true, fnTouched: true, outDate: e.schedOut != null ? utcDate(e.schedOut) : utcDate(Date.now()), role: L.fnOf(e) === 'OBS' ? 'obs' : null }); // 편승·후방석 예정은 역할이 정해져 있음
   }
 
   /** OUT 날짜와 HHMM 네 개 → UTC 시각들 (OFF·ON·IN은 바로 앞 시각 이후 가장 가까운 시점) */
@@ -1530,7 +1585,7 @@
         <div class="role${D.role ? '' : ' need'}" id="role">${ROLES.map(r => `<button type="button" data-role="${r[0]}" aria-pressed="${D.role === r[0]}">${r[1]}</button>`).join('')}</div>
         ${D.role ? '' : '<p class="why">90일 이착륙 횟수에 들어가므로 꼭 골라 주세요.</p>'}
         <label class="al-chk" id="alBox"${e.landings > 0 ? '' : ' hidden'}><input type="checkbox" data-chk="autoland" ${e.autoland ? 'checked' : ''}> 오토랜딩 (A/L) — 회사 Flight Log Report의 A/L 칸</label>
-        <p class="help" style="margin-bottom:0">CRZ: 순항 교대 조종사 — ICAO 양식은 Co-pilot, FAA 양식은 SIC 칸에 들어갑니다. Observer: 기록만 남고 비행시간·누계에는 들어가지 않습니다.</p>
+        <p class="help" style="margin-bottom:0">CRZ: 순항 교대 조종사 — ICAO 양식은 Co-pilot, FAA 양식은 SIC 칸에 들어갑니다. 후방석 · 편승: 평가 · Line Audit · 옵저버 · 편승 등 조종실 밖 근무 — 아래 조종사 구성에서 근무 형태를 고르고, 비행시간·누계에는 들어가지 않습니다.</p>
       </div>
       <div class="sec"><h3>Duty ${D.career ? `<span class="help">— 경력 단계 "${esc(D.career.title || L.FUNCTIONS[D.career.fn].label)}" 기준</span>` : ''}</h3><div class="grid">
         <div class="field"><label>Duty (이 비행에서 나의 역할)</label><select id="fnSel">${Object.entries(L.FUNCTIONS).map(([k, v]) => `<option value="${k}"${L.fnOf(e) === k ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>
@@ -1541,7 +1596,7 @@
         <datalist id="crewNames">${L.crewIndex(S.entries).slice(0, 200).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
         <div class="field"><label>추가 역할</label>
           <label style="display:inline-flex;gap:6px;align-items:center;margin-right:14px"><input type="checkbox" data-chk="instructing" ${L.instructingOf(e) ? 'checked' : ''} style="width:auto;min-height:0"> 교관 비행 (IP)</label>
-          <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-chk="examining" ${e.examining ? 'checked' : ''} style="width:auto;min-height:0"> 심사 비행 (평가관)</label></div>
+          <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-chk="examining" ${e.examining ? 'checked' : ''} style="width:auto;min-height:0"> 심사 비행 (조종석에서 심사 · H)</label></div>
       </div></div>
       <div class="sec"><h3>계기 접근</h3><div class="grid">
         <div class="field"><label for="apCount">접근 횟수</label><select id="apCount">${nOpt}</select></div>
@@ -1585,60 +1640,104 @@
 
   const myName = () => { const pf = S.settings.profile || {}, kh = S.settings.keHeader || {}; return (pf.nameEn || kh.name || pf.name || '').toUpperCase(); };
   const myEmp = () => { const pf = S.settings.profile || {}, kh = S.settings.keHeader || {}; return pf.empNoKe || kh.empNo || pf.empNo || ''; };
-  const PIC_BASES = ['C', 'L', 'K', 'P', 'G', 'M'];
-  const RANK_ORDER = ['C', 'L', 'K', 'P', 'G', 'M', 'E', 'D', 'U', 'R', 'F', 'Q', 'J', 'T', 'SL', 'Z', 'X', 'V', 'A', 'O'];
+  const PIC_BASES = ['C', 'L', 'H', 'P', 'G', 'M'];
+  const CAPT_SEAT = ['C', 'L', 'H', 'P', 'G', 'M', 'E', 'D', 'R', 'U', 'B'], FO_SEAT = ['F', 'Q', 'J', 'T'];
+  const RANK_ORDER = ['C', 'L', 'H', 'P', 'G', 'M', 'E', 'D', 'U', 'R', 'F', 'Q', 'J', 'T'].concat(REAR_BASES);
   const PAT_BY_COUNT = { 2: '', 3: '3', 4: '2', 5: '2' };
+  const baseOf = c => splitDutyCode(c)[1];
+  const codeOfPilot = (e, p) => (p.me ? keDuty(e) : p.duty);
 
-  /** 저장된 조종사 표가 없으면 스케줄 승무원·기장/함께 탄 조종사 칸으로 만듦 (나는 설정의 영문 이름·사번) */
+  /** 빈 Duty 조종석 줄 채우기: 기장·부기장을 번갈아 (첫 기장 C, 두 번째 기장부터 Relief Captain D, 부기장 F) */
+  function fillBlank(e, list, pat) {
+    const ck = list.filter(p => !p.rear);
+    const have = ck.map(p => baseOf(p.me ? autoDutyCode(e, pat) : p.duty));
+    for (const p of ck) {
+      if (p.me || p.duty) continue;
+      const nC = have.filter(x => CAPT_SEAT.includes(x)).length, nF = have.filter(x => FO_SEAT.includes(x)).length;
+      const b = nC <= nF ? (have.some(x => PIC_BASES.includes(x)) ? 'D' : 'C') : 'F';
+      p.duty = withPattern(b, pat); have.push(b);
+    }
+  }
+
+  /**
+   * 저장된 조종사 표가 없으면 만듦: 회사 스케줄(사번·P1/F1 자리·FLY/TVL) → 기장·함께 탄 조종사 칸 순.
+   * 나는 설정의 영문 이름·사번. 조종실 밖(후방석·편승)은 rear 줄로 뒤에
+   */
   function buildPilots(e, pat) {
     const meFn = L.fnOf(e), known = new Set();
     const key = n => String(n || '').toUpperCase().replace(/\s+/g, '');
-    const me = { me: true, name: myName(), empNo: myEmp(), duty: '' };
-    known.add(key(me.name));
+    const me = { me: true, name: myName(), empNo: myEmp(), duty: '', rear: meFn === 'OBS' };
+    if (me.name) known.add(key(me.name));
+    if (me.empNo) known.add('#' + me.empNo);
     const others = [];
     const guess = (name, code, rank) => {
       const c = String(code || '').toUpperCase();
-      if (c && CL.DUTY_CODES && CL.DUTY_CODES[splitDutyCode(c)[1]]) return splitDutyCode(c)[1];
+      if (c === 'P1') return 'C';
+      if (/^P\d$/.test(c)) return 'D'; // 두 번째 기장 (Relief Captain)
+      if (/^F\d$/.test(c)) return 'F';
+      if (c && CL.DUTY_CODES && CL.DUTY_CODES[baseOf(c)]) return baseOf(c);
       if (/CAP|CAPT|기장/i.test(rank || '')) return 'C';
       if (/F\/?O|부기장/i.test(rank || '')) return 'F';
       if (key(name) === key(e.picName)) return 'C';
-      return meFn === 'PIC' ? 'F' : meFn === 'SIC' ? 'C' : '';
+      return '';
     };
-    const add = (name, code, rank) => { const k = key(name); if (!k || known.has(k) || k === 'SELF') return; known.add(k); others.push({ name: String(name).trim().toUpperCase(), empNo: '', duty: withPattern(guess(name, code, rank), pat) }); };
+    const add = (name, code, rank, emp, duty) => {
+      const k = key(name);
+      if (!k || k === 'SELF' || known.has(k) || (emp && known.has('#' + emp))) return;
+      known.add(k); if (emp) known.add('#' + emp);
+      const d = String(duty || '').toUpperCase(), rear = !!d && d !== 'FLY';
+      const b = rear ? (/^(TVL|DH|DHD)$/.test(d) ? 'A' : 'O') : guess(name, code, rank);
+      others.push({ name: String(name).trim().toUpperCase(), empNo: emp || '', duty: rear ? b : withPattern(b, pat), rear });
+    };
+    (e.crewList || []).forEach(c => add(c.name, c.code, c.rank, c.emp, c.duty));
     add(e.picName, 'C');
     String(e.copilotName || '').split(/[,/·]/).forEach(n => add(n));
-    (e.crewList || []).forEach(c => add(c.name, c.code, c.rank));
-    const list = [me].concat(others).slice(0, 5);
-    while (list.length < 2) list.push({ name: '', empNo: '', duty: '' });
-    list.forEach(p => { if (!p.me && !p.duty && !list.some(o => !o.me && o.duty)) p.duty = pairDuty(e, pat); });
-    return list;
+    const cockpit = [me].concat(others).filter(p => !p.rear).slice(0, 5);
+    const rear = [me].concat(others).filter(p => p.rear).slice(0, 3);
+    while (cockpit.length < 2) cockpit.push({ name: '', empNo: '', duty: '' });
+    fillBlank(e, cockpit, pat);
+    return cockpit.concat(rear);
   }
-  const rankOf = p => { const i = RANK_ORDER.indexOf(splitDutyCode(p.duty)[1]); return i < 0 ? 99 : i; };
+  const rankOf = p => { const i = RANK_ORDER.indexOf(baseOf(p.duty)); return i < 0 ? 99 : i; };
 
-  /** 짝 조종사 기본 코드: 내가 기장(C·L·K…)이면 F, 아니면 C — 근무 패턴 앞자리 포함 */
-  function pairDuty(e, pat) { return withPattern(PIC_BASES.includes(splitDutyCode(autoDutyCode(e, pat))[1]) ? 'F' : 'C', pat); }
-  /** 짝(기장↔부기장)이 아직 없으면 이 줄을 짝으로 */
-  function fillPair(e, p, pat) {
-    if (p.me || p.duty) return;
-    const want = splitDutyCode(pairDuty(e, pat))[1];
-    if (!(e.pilots || []).some(o => !o.me && o !== p && splitDutyCode(o.duty)[1] === want)) p.duty = pairDuty(e, pat);
+  /** 줄을 바꿀 때 T/O·L/D가 가리키는 사람을 지키면서 조종석 → 조종실 밖 순서로 */
+  function mutatePilots(e, fn) {
+    const ps = e.pilots || [], to = ps[e.crewTO - 1], ld = ps[e.crewLD - 1];
+    if (fn) fn(ps);
+    const s2 = ps.filter(p => !p.rear).concat(ps.filter(p => p.rear));
+    e.pilots = s2;
+    const ix = p => { const i = p && !p.rear ? s2.indexOf(p) : -1; return i < 0 ? null : i + 1; };
+    e.crewTO = ix(to); e.crewLD = ix(ld);
+  }
+
+  /** 이름이 없을 때 쓰는 자리 이름: 기장 1 · 부기장 1 · 기장 2 · 부기장 2 … · 평가관 1 · Line Audit 1 · 편승 1 */
+  function slotLabels(e) {
+    let c = 0, f = 0, x = 0;
+    const rc = {};
+    return (e.pilots || []).map(p => {
+      const b = baseOf(codeOfPilot(e, p));
+      if (p.rear) { const t = (rearInfo(b) || [, , , '후방석'])[3]; rc[t] = (rc[t] || 0) + 1; return `${t} ${rc[t]}`; }
+      if (FO_SEAT.includes(b)) return `부기장 ${++f}`;
+      if (CAPT_SEAT.includes(b)) return `기장 ${++c}`;
+      return `조종사 ${++x}`;
+    });
   }
 
   /** T/O·L/D 한 조종사 줄 번호 기본값: 내가 했으면 나, 아니면 짝 (내가 기장이면 부기장, 부기장이면 기장) */
   function defaultTOLD(e) {
     const ps = e.pilots || [], mi = ps.findIndex(p => p.me);
-    const myBase = splitDutyCode(keDuty(e))[1];
-    const pairIdx = ps.findIndex(p => !p.me && p.name && (PIC_BASES.includes(myBase) ? splitDutyCode(p.duty)[1] === 'F' : PIC_BASES.includes(splitDutyCode(p.duty)[1])));
+    const myBase = baseOf(keDuty(e));
+    const pairIdx = ps.findIndex(p => !p.me && !p.rear && (PIC_BASES.includes(myBase) ? FO_SEAT.includes(baseOf(p.duty)) : PIC_BASES.includes(baseOf(p.duty))));
     const other = pairIdx >= 0 ? pairIdx + 1 : null;
     const onDuty = !['RELIEF', 'OBS'].includes(L.fnOf(e));
     return { to: e.takeoffs > 0 ? mi + 1 : onDuty ? other : null, ld: e.landings > 0 ? mi + 1 : onDuty ? other : null };
   }
 
-  /** 기존 칸과 맞춤: 기장 이름(ICAO 8번 칸)·함께 탄 조종사 (검색·출력에 씀) */
+  /** 기존 칸과 맞춤: 기장 이름(ICAO 8번 칸)·함께 탄 조종사 (조종석 근무자만, 검색·출력에 씀) */
   function syncCrewNames(e) {
-    const others = (e.pilots || []).filter(p => !p.me && p.name.trim());
+    const others = (e.pilots || []).filter(p => !p.me && !p.rear && p.name.trim());
     if (L.fnOf(e) === 'PIC') { e.picName = ''; e.copilotName = others.map(p => p.name).join(', '); return; }
-    const pic = others.find(p => PIC_BASES.includes(splitDutyCode(p.duty)[1])) || null;
+    const pic = others.find(p => PIC_BASES.includes(baseOf(p.duty))) || null;
     e.picName = pic ? pic.name : '';
     e.copilotName = others.filter(p => p !== pic).map(p => p.name).join(', ');
   }
@@ -1646,43 +1745,69 @@
   function renderCrew() {
     const box = $('crewBox'), e = D.e;
     if (!box || e.isSimulator) return;
-    const ps = e.pilots, pat = D.dutyPat || '';
-    const codes = pat === 'S' ? ['SC', 'SD', 'SF'] : DUTY_BASES.map(b => withPattern(b, pat));
-    const opt = (cur) => `<option value="">Duty 선택</option>` + (cur && !codes.includes(cur) ? `<option selected>${esc(cur)}</option>` : '') +
-      codes.map(c => { const info = CL.DUTY_CODES && CL.DUTY_CODES[splitDutyCode(c)[1]]; return `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}${info ? ' ' + esc(info.label.split(' — ')[0]) : ''}</option>`; }).join('');
+    const ps = e.pilots, pat = D.dutyPat || '', labels = slotLabels(e);
+    const nCk = ps.filter(p => !p.rear).length, nRear = ps.length - nCk;
+    const codes = pat === 'S' ? ['SC', 'SD', 'SF'] : COCKPIT_BASES.map(b => withPattern(b, pat));
+    const lab = c => { const info = CL.DUTY_CODES && CL.DUTY_CODES[baseOf(c)]; return info ? info.label.split(' — ')[0].replace(/\s*\(.*$/, '') : ''; };
+    const opt = cur => `<option value="">Duty 선택</option>` + (cur && !codes.includes(cur) ? `<option selected>${esc(cur)}</option>` : '') +
+      codes.map(c => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)} ${esc(lab(c))}</option>`).join('');
+    const rearOpt = cur => (cur && !REAR_BASES.includes(cur) ? `<option selected>${esc(cur)}</option>` : '') +
+      REAR_TYPES.map(([c, t]) => `<option value="${c}"${c === cur ? ' selected' : ''}>${c} ${esc(t)}</option>`).join('');
+    const row = (p, i) => {
+      const name = p.me ? `<span class="crew-name">${esc(p.name || labels[i])}<small>나</small></span>`
+        : `<input class="crew-name" data-cf="name" value="${esc(p.name)}" placeholder="${esc(labels[i])}" autocapitalize="characters" autocomplete="off" list="crewNames" aria-label="${i + 1}번 이름">`;
+      const duty = p.me ? (p.rear ? `<select class="crew-duty" data-my="rear" aria-label="나의 근무 형태">${rearOpt(baseOf(keDuty(e)))}</select>` : `<span class="crew-duty mono" title="위 Duty Code">${esc(keDuty(e) || '—')}</span>`)
+        : p.rear ? `<select class="crew-duty" data-cf="duty" aria-label="${i + 1}번 근무 형태">${rearOpt(p.duty)}</select>`
+        : `<select class="crew-duty" data-cf="duty" aria-label="${i + 1}번 Duty">${opt(p.duty)}</select>`;
+      const emp = p.me ? `<span class="crew-emp mono">${esc(p.empNo || '사번 —')}</span>` : `<input class="crew-emp mono" data-cf="empNo" value="${esc(p.empNo)}" placeholder="EMP NO." inputmode="numeric" autocomplete="off" aria-label="${i + 1}번 사번">`;
+      const tail = p.rear ? (p.me ? '<span class="crew-tl"><small class="help" style="margin:0">조종실 밖 — 시간 미산입</small></span>' : `<span class="crew-tl"><button type="button" class="btn sm" data-delrear="${i}" aria-label="${i + 1}번 줄 빼기">빼기</button></span>`)
+        : `<span class="crew-tl"><label><input type="radio" name="crewTO" value="${i + 1}" ${e.crewTO === i + 1 ? 'checked' : ''}> T/O</label><label><input type="radio" name="crewLD" value="${i + 1}" ${e.crewLD === i + 1 ? 'checked' : ''}> L/D</label></span>`;
+      return `<li class="crew-row${p.me ? ' me' : ''}${p.rear ? ' rear' : ''}" data-ci="${i}"><span class="crew-no">${i + 1}</span>${name}${duty}${emp}${tail}</li>`;
+    };
     box.innerHTML = `
-      <div class="crew-head"><b>조종사 구성</b><span class="seg" role="group" aria-label="조종사 수">${[2, 3, 4, 5].map(n => `<button type="button" data-crewn="${n}" aria-pressed="${ps.length === n}">${n}P</button>`).join('')}</span></div>
-      <ol class="crew-list">${ps.map((p, i) => `
-        <li class="crew-row${p.me ? ' me' : ''}" data-ci="${i}">
-          <span class="crew-no">${i + 1}</span>
-          ${p.me ? `<span class="crew-name">${esc(p.name || '설정에 영문 이름 넣기')}<small>나</small></span>` : `<input class="crew-name" data-cf="name" value="${esc(p.name)}" placeholder="CREW NAME" autocapitalize="characters" autocomplete="off" list="crewNames">`}
-          ${p.me ? `<span class="crew-duty mono" title="위 Duty Code">${esc(keDuty(e) || '—')}</span>` : `<select class="crew-duty" data-cf="duty" aria-label="${i + 1}번 Duty">${opt(p.duty)}</select>`}
-          ${p.me ? `<span class="crew-emp mono">${esc(p.empNo || '사번 —')}</span>` : `<input class="crew-emp mono" data-cf="empNo" value="${esc(p.empNo)}" placeholder="EMP NO." inputmode="numeric" autocomplete="off">`}
-          <span class="crew-tl"><label><input type="radio" name="crewTO" value="${i + 1}" ${e.crewTO === i + 1 ? 'checked' : ''}> T/O</label><label><input type="radio" name="crewLD" value="${i + 1}" ${e.crewLD === i + 1 ? 'checked' : ''}> L/D</label></span>
-        </li>`).join('')}</ol>
-      <p class="help" style="margin:4px 0 0">줄 번호가 정비기록부 ③ 비행기록 순서이고, T/O · L/D는 ⑦ CREW 칸(이륙·착륙한 조종사 번호)입니다. 3P면 3 Pilots, 4P·5P면 2 Sets로 근무 패턴이 맞춰집니다(바꿀 수 있음).</p>`;
+      <div class="crew-head"><b>조종석</b><span class="seg" role="group" aria-label="조종석 근무 조종사 수">${[2, 3, 4, 5].map(n => `<button type="button" data-crewn="${n}" aria-pressed="${nCk === n}">${n}P</button>`).join('')}</span></div>
+      <ol class="crew-list">${ps.map((p, i) => (p.rear ? '' : row(p, i))).join('')}</ol>
+      <div class="crew-head crew-rear-head"><b>후방석 · 편승 <small class="help" style="margin:0">평가 · Line Audit · 옵저버 등</small></b>${nRear < 3 ? '<button type="button" class="btn sm" data-addrear>+ 추가</button>' : ''}</div>
+      ${nRear ? `<ol class="crew-list">${ps.map((p, i) => (p.rear ? row(p, i) : '')).join('')}</ol>` : ''}
+      <p class="help" style="margin:4px 0 0">줄 번호가 정비기록부 ③ 비행기록 순서이고, T/O · L/D는 ⑦ CREW 칸(이륙·착륙한 조종사 번호)입니다. 이름이 없으면 기장 1 · 부기장 1처럼 자리 이름으로 보입니다. 3P면 3 Pilots, 4P·5P면 2 Sets로 근무 패턴이 맞춰집니다(바꿀 수 있음). 내가 후방석·편승이면 위 T/O · L/D에서 "후방석 · 편승"을 누르세요.</p>`;
   }
 
   function bindCrew() {
     const box = $('crewBox'), e = D.e;
     if (!box) return;
+    const done = () => { syncCrewNames(e); refreshComputed(); renderCrew(); stashSoon(); };
     box.addEventListener('click', ev => {
-      const b = ev.target.closest('[data-crewn]');
+      const b = ev.target.closest('[data-crewn],[data-addrear],[data-delrear]');
       if (!b) return;
-      const n = +b.dataset.crewn, ps = e.pilots;
-      while (ps.length < n) { const p = { name: '', empNo: '', duty: '' }; ps.push(p); fillPair(e, p, D.dutyPat || ''); }
-      while (ps.length > n) { const i = ps.map((p, k) => (!p.me ? k : -1)).filter(k => k >= 0).pop(); ps.splice(i, 1); }
-      if (e.crewTO > n) e.crewTO = null; if (e.crewLD > n) e.crewLD = null;
-      if (!D.patTouched) setPattern(PAT_BY_COUNT[n]);
-      syncCrewNames(e); renderCrew(); refreshComputed(); stashSoon();
+      const pat = D.dutyPat || '';
+      if (b.dataset.crewn) {
+        const n = +b.dataset.crewn;
+        mutatePilots(e, ps => {
+          while (ps.filter(p => !p.rear).length < n) ps.splice(ps.filter(p => !p.rear).length, 0, { name: '', empNo: '', duty: '' });
+          while (ps.filter(p => !p.rear).length > n) { const i = ps.map((p, k) => (!p.me && !p.rear ? k : -1)).filter(k => k >= 0).pop(); ps.splice(i, 1); }
+          fillBlank(e, ps, pat);
+        });
+        if (!D.patTouched) setPattern(PAT_BY_COUNT[n]);
+      } else if (b.hasAttribute('data-addrear')) {
+        mutatePilots(e, ps => ps.push({ name: '', empNo: '', duty: 'O', rear: true }));
+      } else {
+        const p = e.pilots[+b.dataset.delrear];
+        mutatePilots(e, ps => ps.splice(ps.indexOf(p), 1));
+      }
+      done();
     });
     box.addEventListener('input', ev => {
       const el = ev.target, row = el.closest('[data-ci]');
-      if (!row || !el.dataset.cf) return;
+      if (!row) return;
       const p = e.pilots[+row.dataset.ci];
+      if (el.dataset.my === 'rear') { e.rearDuty = el.value; D.dutyManual = false; D.dutyTouched = true; done(); return; }
+      if (!el.dataset.cf) return;
       p[el.dataset.cf] = el.dataset.cf === 'name' ? el.value.toUpperCase() : el.value.trim();
-      if (el.dataset.cf === 'name' && !p.duty) { fillPair(e, p, D.dutyPat || ''); if (p.duty) { const sel = row.querySelector('[data-cf=duty]'); if (sel) sel.value = p.duty; } }
-      if (el.dataset.cf === 'duty' && !D.toldTouched) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; renderCrew(); }
+      if (el.dataset.cf === 'name' && !p.duty && !p.rear) { fillBlank(e, e.pilots, D.dutyPat || ''); const sel = row.querySelector('[data-cf=duty]'); if (sel && p.duty) sel.value = p.duty; }
+      if (el.dataset.cf === 'duty') {
+        if (!D.toldTouched) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; }
+        renderCrew(); // 자리 이름(기장 n · 부기장 n)이 바뀔 수 있음
+      }
       syncCrewNames(e); refreshMlog();
     });
     box.addEventListener('change', ev => {
@@ -1692,12 +1817,34 @@
     });
   }
 
+  /**
+   * 내 역할이 후방석·편승(OBS)인지에 따라 내 줄을 조종석 ↔ 조종실 밖으로 옮김.
+   * 조종석을 비우면 그 자리에 빈 줄(같은 코드)을 남기고, 돌아오면 이름 없는 같은 자리 줄을 내가 다시 차지 (조종사 수 유지)
+   */
+  function syncMyRow(e) {
+    const me = (e.pilots || []).find(p => p.me), rear = L.fnOf(e) === 'OBS', pat = D.dutyPat || '';
+    if (!me || !!me.rear === rear) return false;
+    if (rear) {
+      const was = baseOf(e.dutyCode || 'C'), seat = COCKPIT_BASES.includes(was) ? was : 'C';
+      mutatePilots(e, ps => { ps.splice(ps.indexOf(me), 0, { name: '', empNo: '', duty: withPattern(seat, pat) }); me.rear = true; });
+      if (e.dutyCode && !REAR_BASES.includes(baseOf(e.dutyCode))) { e.dutyCode = ''; D.dutyManual = false; }
+    } else {
+      const want = baseOf(autoDutyCode(e, pat)), fam = b => (FO_SEAT.includes(b) ? 'F' : CAPT_SEAT.includes(b) ? 'C' : '');
+      const ck = e.pilots.filter(p => !p.rear && !p.name);
+      const seat = ck.find(p => baseOf(p.duty) === want) || ck.find(p => fam(baseOf(p.duty)) === fam(want)) || (e.pilots.filter(p => !p.rear).length >= 5 ? ck[ck.length - 1] : null);
+      mutatePilots(e, ps => { const i = ps.indexOf(me); ps.splice(i, 1); me.rear = false; if (seat) ps.splice(ps.indexOf(seat), 1, me); else ps.splice(ps.filter(p => !p.rear).length, 0, me); });
+      if (e.dutyCode && REAR_BASES.includes(baseOf(e.dutyCode))) { e.dutyCode = ''; D.dutyManual = false; }
+    }
+    if (!D.toldTouched) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; }
+    return true;
+  }
+
   /** 근무 패턴을 바꾸면 다른 조종사들 코드의 앞자리(2·3·S)도 같이 바꿈 */
   function setPattern(pat) {
     D.dutyPat = pat; D.e.dutyPattern = pat;
     if ($('dpSel')) $('dpSel').value = pat;
     if (D.dutyManual) { const [, b] = splitDutyCode(D.e.dutyCode); D.e.dutyCode = withPattern(b, pat); }
-    (D.e.pilots || []).forEach(p => { if (!p.me && p.duty) p.duty = withPattern(splitDutyCode(p.duty)[1], pat); });
+    (D.e.pilots || []).forEach(p => { if (!p.me && p.duty && !p.rear) p.duty = withPattern(splitDutyCode(p.duty)[1], pat); });
   }
 
   /* ===================== 정비기록부 (Flight and Maintenance Log, FCRM 6.3) ===================== */
@@ -1718,8 +1865,11 @@
     return [
       ['A/C NO.', e.registration || '—'],
       ['DATE (UTC)', e.out != null ? ddmmmyy(e.out) : '—'],
-      ...((e.pilots && e.pilots.length ? e.pilots : [{ me: true }]).map((p, i) => [`CREW ${i + 1}${p.me ? ' (나)' : ''}`,
-        [(p.me ? (pf.nameEn || kh.name || pf.name || '') : p.name || '').toUpperCase() || '—', (p.me ? (pf.empNoKe || kh.empNo || pf.empNo) : p.empNo) || '—', (p.me ? keDuty(e) : p.duty) || '—'].join(' · ')])),
+      ...(() => {
+        const ps = e.pilots && e.pilots.length ? e.pilots : [{ me: true }], lb = slotLabels(Object.assign({}, e, { pilots: ps }));
+        return ps.map((p, i) => [`CREW ${i + 1}${p.me ? ' (나)' : ''}`,
+          [((p.me ? (pf.nameEn || kh.name || pf.name || '') : p.name || '').toUpperCase()) || lb[i], (p.me ? (pf.empNoKe || kh.empNo || pf.empNo) : p.empNo) || '—', codeOfPilot(e, p) || '—'].join(' · ')]);
+      })(),
       ['DUTY', keDuty(e) || '—'],
       ['CREW (T/O · L/D)', `${e.crewTO || '—'} · ${e.crewLD || '—'}`],
       ['FLT NO.', e.flightNumber || '—'],
@@ -1741,7 +1891,7 @@
     return `<details class="edmore mlog"${open ? ' open' : ''}><summary><span><b>정비기록부 (Flight &amp; Maintenance Log)</b><small>${esc(state || 'FCRM 6.3 운항승무원 기록 사항')}</small></span></summary>
       <div class="sec"><h3>옮겨 적을 값 <button type="button" class="btn sm" id="mlRef">작성 요령 (FCRM 6.3)</button></h3>
         <table class="ml-sum" id="mlSum"></table>
-        <p class="help" style="margin-bottom:0">CREW NAME·EMP NO.는 설정 › 조종사 정보의 영문 이름·사번, DUTY는 이 비행의 역할에서 나옵니다. 국내선은 한 장에 4 Leg까지, UTC 날짜가 바뀌면 새 장 · 국제선은 1 Leg 1장.</p>
+        <p class="help" style="margin-bottom:0">CREW는 위 조종사 구성 순서 그대로 — 회사 스케줄을 가져왔으면 이름·사번이, 없으면 기장 1 · 부기장 1처럼 자리 이름이 나옵니다(나는 설정 › 조종사 정보의 영문 이름·사번). 국내선은 한 장에 4 Leg까지, UTC 날짜가 바뀌면 새 장 · 국제선은 1 Leg 1장.</p>
       </div>
       <div class="sec"><h3>운항 형태 · 연료 · 탑재량</h3><div class="grid">
         <div class="field"><label>TYPE</label><select data-ml="type">${ML_TYPES.map(([c, t]) => `<option value="${c}"${(m.type || 'S') === c ? ' selected' : ''}>${c} — ${t}</option>`).join('')}</select></div>
@@ -1934,7 +2084,8 @@
     if ($('dcSel')) $('dcSel').addEventListener('change', ev => {
       D.dutyTouched = true; D.dutyManual = !!ev.target.value;
       e.dutyCode = ev.target.value || autoDutyCode(e, D.dutyPat);
-      refreshComputed();
+      if (L.fnOf(e) === 'OBS' && REAR_BASES.includes(e.dutyCode)) { e.rearDuty = e.dutyCode; D.dutyManual = false; }
+      refreshComputed(); renderCrew();
     });
     const od = $('outDate');
     if (od) od.addEventListener('change', () => {
@@ -1961,7 +2112,7 @@
       const why = body.querySelector('.why'); if (why) why.remove();
       recalcDraft();
       if (!D.toldTouched) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; }
-      renderCrew(); refreshComputed();
+      refreshComputed(); renderCrew();
     }));
     const durField = (id, key, manualKey, autoBtn) => {
       const el = $(id);
@@ -2000,7 +2151,7 @@
     const keep = e.source === 'companylog' && !D.dutyTouched && !D.fnTouched;
     if (!keep && !D.dutyManual) e.dutyCode = auto;
     const cur = keDuty(e);
-    const opts = D.dutyPat === 'S' ? ['SC', 'SD', 'SF'] : DUTY_BASES.map(b => withPattern(b, D.dutyPat));
+    const opts = L.fnOf(e) === 'OBS' ? REAR_BASES.slice() : D.dutyPat === 'S' ? ['SC', 'SD', 'SF'] : COCKPIT_BASES.map(b => withPattern(b, D.dutyPat));
     if (cur && !opts.includes(cur)) opts.unshift(cur);
     const manual = D.dutyManual || keep;
     sel.innerHTML = `<option value=""${manual ? '' : ' selected'}>자동 · ${esc(auto || '—')}</option>` +
@@ -2008,8 +2159,10 @@
   }
 
   function refreshComputed() {
+    const moved = D.e.pilots && !D.e.isSimulator && syncMyRow(D.e);
     refreshDuty();
-    const md = document.querySelector('.crew-row.me .crew-duty'); if (md) md.textContent = keDuty(D.e) || '—';
+    if (moved) renderCrew();
+    const md = document.querySelector('.crew-row.me span.crew-duty'); if (md) md.textContent = keDuty(D.e) || '—';
     if (D.e.pilots && !D.e.isSimulator) syncCrewNames(D.e);
     refreshMlog();
     if ($('alBox')) { const ld = D.e.landings > 0; $('alBox').hidden = !ld; if (!ld && D.e.autoland) { D.e.autoland = false; $('alBox').querySelector('input').checked = false; } }
@@ -2381,7 +2534,9 @@
   }
 
   /** PDF 글자 → 줄 (pdf.js는 처음 쓸 때만 불러옴) */
-  async function readPdfLines(file) {
+  async function readPdfLines(file) { return CL.linesFromPdfItems(await readPdfItems(file)); }
+  /** PDF 쪽마다 글자 [{str, x, y, w, h}] — 보이는 방향 좌표 */
+  async function readPdfItems(file) {
     if (!window.pdfjsLib) await loadScript('vendor/pdfjs/pdf.min.js');
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -2393,7 +2548,7 @@
       pages.push(tc.items.map(it => { const t = pdfjsLib.Util.transform(vp.transform, it.transform); return { str: it.str, x: t[4], y: vp.height - t[5], w: it.width, h: Math.hypot(t[2], t[3]) || it.height }; }));
     }
     doc.destroy();
-    return CL.linesFromPdfItems(pages);
+    return pages;
   }
 
   const hm = v => (v == null ? '' : L.hmm(v));
@@ -2699,9 +2854,13 @@
     if (!file) return;
     busy(true, '스케줄 읽는 중…');
     try {
-      if (!window.XLSX) await loadScript('vendor/xlsx/xlsx.full.min.js');
-      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+      let rows;
+      if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') rows = LS.rowsFromPdfItems(await readPdfItems(file)); // CWP Crew Roster Report PDF
+      else {
+        if (!window.XLSX) await loadScript('vendor/xlsx/xlsx.full.min.js');
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+      }
       const r = LS.importRoster(rows, { airports, existing: S.entries, careers: S.settings.careers, tz: S.settings.tz,
         schedTz: S.settings.schedTz, defaultType: S.settings.defaultType, aircraft: S.settings.aircraft, airlineFor });
       const D0 = { emp: r.emp, me: r.me, month: r.month || '' };
@@ -2711,14 +2870,16 @@
       const unsure = r.add.filter(e => !e.roleSure).length;
       const ym = D0.month ? `${D0.month.slice(0, 4)}년 ${+D0.month.slice(4)}월` : '';
       const fmtName = r.format === 'cwp' ? 'Crew Roster' : 'MONTHLY SKD';
+      if (r.totals && D0.month) await saveRosterTotals(D0.month, r.totals);
       if (!r.add.length && !r.updated.length) {
         if (r.cancelled.length) { await askCancelled(r.cancelled); return; }
         return toast(`${ym} ${fmtName}: 새로 넣을 비행이 없습니다 (이미 있음 ${r.skipped}건).`, 5000);
       }
       const codes = [...new Set(r.add.map(e => e.acCode).filter(c => c && !L.AIRCRAFT_ALIASES[c] && !(S.settings.aircraft || []).some(t => t.code === c)))];
-      const msg = `${ym} 스케줄 · ${fmtName} (${D0.me || D0.emp})\n\n• 새 예정 비행 ${r.add.length}건\n• 시각이 바뀐 예정 비행 ${r.updated.length}건\n• 이미 있음 ${r.skipped}건` +
+      const msg = `${ym} 스케줄 · ${fmtName} (${D0.me || D0.emp})\n\n• 새 예정 비행 ${r.add.length}건\n• 시각이 바뀌었거나 승무원 사번을 보완한 비행 ${r.updated.length}건\n• 이미 있음 ${r.skipped}건` +
         (r.other && r.other.length ? `\n• 비행이 아닌 일정 ${r.other.length}건은 건너뜀 (${r.other.slice(0, 4).join(', ')}${r.other.length > 4 ? ' …' : ''})` : '') +
-        (r.format === 'cwp' ? '\n\nSTD·STA는 각 공항 현지 시각으로 읽었습니다.' : '') +
+        (r.deadheads ? `\n• 그중 편승(DH) ${r.deadheads}건은 편승 기록으로 (비행시간 미산입 · 회사 양식 Deadhead Time)` : '') +
+        (r.format === 'cwp' ? '\n\nSTD·STA는 각 공항 현지 시각으로 읽었습니다. 함께 탄 조종사의 사번·자리(P1·F1…)는 조종사 구성 표에 들어갑니다.' : '') +
         (unsure ? `\n\n역할을 확실히 못 읽어 추정한 비행 ${unsure}건은 "역할 확인"으로 표시됩니다.` : '') +
         (codes.length ? `\n\n회사 기종 코드 ${codes.join(', ')}는 경력 단계의 기종으로 넣습니다. 코드별로 기종을 정하려면 설정 › 기종에 그 코드를 추가하세요.` : '') + '\n\n넣을까요?';
       if (!confirm(msg)) return;

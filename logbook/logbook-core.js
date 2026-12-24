@@ -1269,6 +1269,10 @@
       if (fromCrewText) n = n.replace(RANK_RE, '').replace(/\([^)]*\)$/, '').trim();
       if (n && n.toUpperCase() !== 'SELF' && !names.some(x => key(x) === key(n))) names.push(n);
     };
+    if (Array.isArray(e.pilots) && e.pilots.some(p => !p.me && p.name)) { // 조종사 구성 표 (조종석 → 후방석·편승 순)
+      e.pilots.forEach(p => { if (!p.me) push(p.name); });
+      return names;
+    }
     push(e.picName);
     String(e.copilotName || '').split(/[,/·]/).forEach(n => push(n));
     if (names.length) return names; // 기장·함께 탄 조종사 칸이 있으면 그것만 (당일 바뀐 사람을 반영)

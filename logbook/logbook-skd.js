@@ -52,10 +52,10 @@
       const o = db.get(fromIata), d = db.get(toIata);
       const others = leg.crew.filter(c => c.emp !== D.emp);
       const crew = others.map(c => `${c.name} ${c.rank}${c.posn ? '(' + c.posn + ')' : ''}`).join(', ');
-      const crewList = others.map(c => ({ name: c.name, rank: c.rank, code: c.posn }));
+      const crewList = others.map(c => ({ name: c.name, rank: c.rank, code: c.posn, emp: c.emp || '' }));
       const copilotName = others.filter(c => c !== pic && !isPicSeat(c)).map(c => c.name).join(', ');
-      seen.add(flightNumber + '|' + logDate); dates.push(logDate);
-      const same = existing.find(e => e.flightNumber === flightNumber && e.logDate === logDate);
+      seen.add(flightKey(flightNumber) + '|' + logDate); dates.push(logDate);
+      const same = findSame(existing, flightNumber, logDate, o ? o.icao : fromIata, d ? d.icao : toIata);
       if (same) {
         if (same.planned && (same.schedOut !== std || same.schedIn !== sta)) {
           updated.push(Object.assign({}, same, { schedOut: std, schedIn: sta, updatedAt: opts.now || Date.now() }));
@@ -66,7 +66,7 @@
         planned: true, source: 'schedule', flightNumber, logDate,
         origin: o ? o.icao : fromIata, destination: d ? d.icao : toIata,
         schedOut: std, schedIn: sta,
-        fn, roleSure: role.sure, picName: pic ? pic.name : '', copilotName, crew, crewList,
+        fn, roleSure: role.sure, picName: pic ? pic.name : '', copilotName, crew, crewList, dutyPattern: patternFor(leg.crew.length),
         aircraftType: (career && career.aircraftType) || opts.defaultType || '',
         duty: L.FUNCTIONS[fn].duty
       }));
@@ -74,10 +74,72 @@
     return { add, updated, skipped, month: D.month, me: D.me, emp: D.emp, seen, dates };
   }
 
-  /* ===================== CWP Crew Roster (xlsx) ===================== */
+  /** 조종실 근무 조종사 수 → FCRM 근무 패턴: 3명 3 Pilots('3'), 4명 이상 2 Sets('2'), 그 밖 2 Pilots('') */
+  const patternFor = n => (n >= 4 ? '2' : n === 3 ? '3' : '');
+
+  /** 같은 비행 판단용 편명: 회사 표기 KE8236Z · 예전 OZ8236 · 편승 DH1075 → 숫자만 ("8236") */
+  const flightKey = f => String(f || '').toUpperCase().replace(/\s+/g, '').replace(/^[A-Z0-9]{2}(?=\d)/, '').replace(/[A-Z]$/, '').replace(/^0+/, '');
+  const dayShift = (d, k) => new Date(Date.parse(d) + k * 86400000).toISOString().slice(0, 10);
+  /** 이미 있는 같은 비행: 같은 날 같은 편명(숫자) → 앞뒤 하루 같은 편명·같은 구간 */
+  function findSame(existing, flightNumber, logDate, origin, destination) {
+    const k = flightKey(flightNumber);
+    const fl = e => flightKey(e.flightNumber) === k || (e.schedFlight && flightKey(e.schedFlight) === k);
+    return existing.find(e => fl(e) && e.logDate === logDate) ||
+      existing.find(e => fl(e) && (e.logDate === dayShift(logDate, -1) || e.logDate === dayShift(logDate, 1)) && e.origin === origin && e.destination === destination) || null;
+  }
+
+  /* ===================== CWP Crew Roster (xlsx · PDF) ===================== */
 
   const clean = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
   const CWP_COLS = ['Flight/Activity', 'From', 'STD', 'To', 'STA', 'A/C', 'Acting rank', 'Duty', 'PIC code', 'Crew ID', 'Name', 'Comment', 'Special Duty Code'];
+
+  /**
+   * CWP Crew Roster Report PDF(JasperReports, 가로로 돌린 쪽)의 글자 → 엑셀과 같은 행 배열.
+   * pages: [[{str, x, y, w}]] (보이는 방향 좌표, y는 위가 큰 값). 칸은 머리글 글자 가운데에 가장 가까운 것으로,
+   * STD는 비행 줄보다 6pt쯤 위에 찍혀 있어 7pt 안의 글자는 같은 줄로 묶음
+   */
+  function rowsFromPdfItems(pages) {
+    const rows = [];
+    let cols = null;
+    for (const items of pages) {
+      const its = items.filter(i => String(i.str || '').trim()).map(i => ({ s: String(i.str).trim(), x: i.x, y: i.y, c: i.x + (i.w || 0) / 2 })).sort((a, b) => b.y - a.y || a.x - b.x);
+      const lines = [];
+      for (const it of its) {
+        const ln = lines[lines.length - 1];
+        if (ln && ln.top - it.y <= 7) ln.items.push(it); else lines.push({ top: it.y, items: [it] });
+      }
+      for (const ln of lines) {
+        const strs = ln.items.map(i => i.s);
+        if (strs.includes('Flight/Activity')) {
+          cols = CWP_COLS.map(name => { const h = ln.items.find(i => i.s.toLowerCase() === name.toLowerCase()); return h ? h.c : null; });
+          rows.push(CWP_COLS.slice());
+          continue;
+        }
+        if (!cols) { rows.push(ln.items.sort((a, b) => a.x - b.x).map(i => i.s)); continue; }
+        const row = CWP_COLS.map(() => []);
+        for (const it of ln.items.sort((a, b) => a.x - b.x)) {
+          let best = -1, d = Infinity;
+          cols.forEach((c, k) => { if (c != null && Math.abs(c - it.c) < d) { d = Math.abs(c - it.c); best = k; } });
+          if (best >= 0) row[best].push(it.s);
+        }
+        rows.push(row.map(a => a.join(' ')));
+      }
+    }
+    return rows;
+  }
+
+  /** 머리말 "FLY 49:26 TVL 01:15 DO 10 RESERVE 2" → { fly, tvl (분), do, reserve } */
+  function rosterTotals(rows) {
+    for (const r of rows.slice(0, 6)) {
+      const t = r.map(clean).join(' ');
+      const m = /\bFLY\s+(\d+):(\d{2})/.exec(t);
+      if (!m) continue;
+      const hm = re => { const x = re.exec(t); return x ? +x[1] * 60 + +x[2] : 0; };
+      const n = re => { const x = re.exec(t); return x ? +x[1] : null; };
+      return { fly: +m[1] * 60 + +m[2], tvl: hm(/\bTVL\s+(\d+):(\d{2})/), do: n(/\bDO\s+(\d+)/), reserve: n(/\bRESERVE\s+(\d+)/) };
+    }
+    return null;
+  }
 
   /** 어떤 스케줄 양식인지: 'cwp' (Crew Roster Report) | 'skd' (MONTHLY SKD) | null */
   function detectFormat(rows) {
@@ -129,7 +191,7 @@
     }
     const first = legs.find(l => /^\d{4}-\d{2}/.test(l.std));
     const month = first ? first.std.slice(0, 4) + first.std.slice(5, 7) : '';
-    return { format: 'cwp', me, emp, fleet, rank, month, legs };
+    return { format: 'cwp', me, emp, fleet, rank, month, legs, totals: rosterTotals(rows) };
   }
 
   /** "2026-12-01 19:15" (그 공항 현지 시각) → UTC ms */
@@ -167,43 +229,53 @@
     const db = opts.airports || L.airportDB();
     const existing = (opts.existing || []).filter(e => !e.deleted);
     const add = [], updated = [], other = [], seen = new Set(), dates = [];
-    let skipped = 0;
+    let skipped = 0, deadheads = 0;
     for (const leg of P.legs) {
       const mine = leg.crew.find(c => c.emp === P.emp) || leg.crew[0] || {};
       const duty = String(mine.duty || '').toUpperCase();
-      if (duty && duty !== 'FLY') { other.push(`${leg.flight} (${duty})`); continue; } // 편승·대기·교육 등
+      const dh = duty === 'TVL' || duty === 'DH' || duty === 'DHD'; // 편승 (Deadhead)
+      if (duty && duty !== 'FLY' && !dh) { other.push(`${leg.flight} (${duty})`); continue; } // 대기·교육 등
       const o = db.get(leg.from), d = db.get(leg.to);
       if (!o || !d) { other.push(`${leg.flight} (공항 ${!o ? leg.from : leg.to} 모름)`); continue; }
       const std = localToUtc(leg.std, o.tz), sta = localToUtc(leg.sta, d.tz);
       if (std == null) continue;
-      const flightNumber = splitFlight(leg.flight);
       const logDate = L.dateIn(std, opts.tz || 'Asia/Seoul');
-      const role = roleFromCode(mine.code, mine.rank);
+      // 편승 편명 "DH1075" → 그날 호출부호 + 번호 (회사 기록과 짝짓기는 숫자로)
+      const dhNum = /^DH(\d{1,4})$/i.exec(String(leg.flight).replace(/\s+/g, ''));
+      const flightNumber = dhNum ? (opts.airlineFor ? opts.airlineFor(logDate) : 'KE') + (+dhNum[1]) : splitFlight(leg.flight);
+      const role = dh ? { fn: 'OBS', sure: true } : roleFromCode(mine.code, mine.rank);
       const career = L.careerAt(opts.careers, logDate);
       const fn = role.fn || (career && career.fn) || 'PIC';
-      const pic = fn === 'PIC' ? null : leg.crew.find(c => c.emp !== P.emp && String(c.code).toUpperCase() === 'P1');
+      const flying = leg.crew.filter(c => String(c.duty || 'FLY').toUpperCase() === 'FLY');
+      const pic = fn === 'PIC' ? null : flying.find(c => c.emp !== P.emp && String(c.code).toUpperCase() === 'P1');
       const acMapped = (opts.aircraft || []).find(t => t.code === String(leg.ac).toUpperCase());
       const others = leg.crew.filter(c => c.emp !== P.emp);
       const crew = others.map(c => `${c.name} ${c.rank}${c.code ? '(' + c.code + ')' : ''}`).join(', ');
-      const crewList = others.map(c => ({ name: c.name, rank: c.rank, code: c.code }));
-      const copilotName = others.filter(c => c !== pic && String(c.code).toUpperCase() !== 'P1').map(c => c.name).join(', ');
-      seen.add(flightNumber + '|' + logDate); dates.push(logDate);
-      const same = existing.find(e => e.flightNumber === flightNumber && e.logDate === logDate);
+      const crewList = others.map(c => ({ name: c.name, rank: c.rank, code: c.code, emp: c.emp || '', duty: String(c.duty || '').toUpperCase() }));
+      const copilotName = others.filter(c => c !== pic && String(c.code).toUpperCase() !== 'P1' && String(c.duty || 'FLY').toUpperCase() === 'FLY').map(c => c.name).join(', ');
+      const dutyPattern = patternFor(flying.length);
+      seen.add(flightKey(flightNumber) + '|' + logDate); dates.push(logDate);
+      const same = findSame(existing, flightNumber, logDate, o.icao, d.icao);
       if (same) {
-        if (same.planned && (same.schedOut !== std || same.schedIn !== sta)) updated.push(Object.assign({}, same, { schedOut: std, schedIn: sta, updatedAt: opts.now || Date.now() }));
+        const ch = {};
+        if (same.planned && (same.schedOut !== std || same.schedIn !== sta)) Object.assign(ch, { schedOut: std, schedIn: sta });
+        // 예전에 가져온 예정 비행에 승무원 사번·근무 패턴 보완 (조종사 표를 아직 만들지 않은 것만)
+        if (!(same.pilots && same.pilots.length) && crewList.some(c => c.emp) && !(same.crewList || []).some(c => c.emp)) Object.assign(ch, { crewList, dutyPattern: same.dutyPattern || dutyPattern });
+        if (Object.keys(ch).length) updated.push(Object.assign({}, same, ch, { updatedAt: opts.now || Date.now() }));
         else skipped++;
         continue;
       }
-      add.push(L.newEntry({
+      if (dh) deadheads++;
+      add.push(L.newEntry(Object.assign({
         planned: true, source: 'schedule', flightNumber, logDate, origin: o.icao, destination: d.icao,
         schedOut: std, schedIn: sta, schedFlight: leg.flight, acCode: leg.ac,
-        fn, roleSure: role.sure, picName: pic ? pic.name : '', copilotName, crew, crewList,
+        fn, roleSure: role.sure, picName: pic ? pic.name : '', copilotName, crew, crewList, dutyPattern,
         instructing: /INS|IP|TRI|LTC/i.test(mine.special || ''), examining: /EXA|TRE|CHK|EXAM/i.test(mine.special || ''),
         aircraftType: acMapped ? acMapped.code : L.AIRCRAFT_ALIASES[String(leg.ac).toUpperCase()] || (career && career.aircraftType) || opts.defaultType || '',
         duty: L.FUNCTIONS[fn].duty
-      }));
+      }, dh ? { deadhead: true, rearDuty: 'A', dutyCode: 'A', approaches: 0 } : {})));
     }
-    return { format: 'cwp', add, updated, skipped, other, month: P.month, me: P.me, emp: P.emp, seen, dates };
+    return { format: 'cwp', add, updated, skipped, other, deadheads, totals: P.totals || null, month: P.month, me: P.me, emp: P.emp, seen, dates };
   }
 
   /** 엑셀 행(sheet_to_json header:1) → 예정 비행. 양식 자동 판별 */
@@ -233,7 +305,7 @@
       if (me > to) to = me;
     }
     return (existing || []).filter(e => e.planned && !e.deleted && e.source === 'schedule' &&
-      e.logDate >= from && e.logDate <= to && !r.seen.has(e.flightNumber + '|' + e.logDate));
+      e.logDate >= from && e.logDate <= to && !r.seen.has(flightKey(e.flightNumber) + '|' + e.logDate));
   }
 
   /** 스캔한 OOOI와 맞는 예정 비행 찾기: 편명이 같고 OUT이 STD 앞뒤 18시간 안 */
@@ -245,5 +317,5 @@
       (out != null ? cands.filter(e => Math.abs(e.schedOut - out) < 2 * 3600e3).sort((a, b) => Math.abs(a.schedOut - out) - Math.abs(b.schedOut - out))[0] : null) || null;
   }
 
-  return { roleFrom, roleFromCode, importSchedule, matchPlanned, detectFormat, parseCwp, importCwp, importRoster, findCancelled, localToUtc };
+  return { rowsFromPdfItems, rosterTotals, patternFor, flightKey, findSame, roleFrom, roleFromCode, importSchedule, matchPlanned, detectFormat, parseCwp, importCwp, importRoster, findCancelled, localToUtc };
 });

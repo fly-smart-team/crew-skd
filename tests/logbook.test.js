@@ -764,3 +764,53 @@ test('AOC FLIGHT LOG 화면: 붙어 읽힌 시각과 빗금 줄을 BLOCK·FLT로
   assert.equal(r.block, 72); assert.equal(r.flight, 50);
   assert.ok(r.notes.some(n => n.field === 'flightID' && /FLIGHT LOG 화면에는/.test(n.message)));
 });
+
+/* ===== Crew Roster Report PDF — 가상 데이터, 회사 PDF와 같은 글자 배치 (보이는 방향 좌표) ===== */
+function cwpPdfPages() {
+  const H = [['Flight/Activity', 40, 58.9], ['From', 142.3, 23.3], ['STD', 212, 20], ['To', 283.7, 11.7], ['STA', 352.3, 19.5], ['A/C', 441.7, 16.7], ['Acting rank', 486, 50],
+    ['Duty', 566.2, 20.6], ['Crew ID', 665, 36.1], ['Name', 762.2, 26.7], ['Comment', 905.8, 43.3], ['Special Duty Code', 1053.1, 82.8]];
+  const it = (str, x, y, w) => ({ str, x, y, w });
+  const head = y => H.map(([s, x, w]) => it(s, x, y, w)).concat([it('PIC code', 608.9, y + 5.9, 41.1)]);
+  const leg = (y, fl, from, std, to, sta, ac, rank, duty, code, id, name) => [it(std, 179, y + 5.9, 78.9), it(fl, 38, y, 41.7), it(from, 140, y, 19), it(to, 276, y, 18), it(sta, 314, y, 78.9),
+    it(ac, 421, y, 17.8), it(rank, 490, y, 20), it(duty, 548, y, 18.3), it(code, 616, y, 12), it(id, 659, y, 38.9), it(name, 719, y, 68)];
+  const crew = (y, rank, duty, code, id, name) => [it(rank, 490, y, 14), it(duty, 548, y, 18.3), it(code, 616, y, 12), it(id, 659, y, 38.9), it(name, 719, y, 68)];
+  return [[it('HONG GILDONG | 9000001 | 32S | CAP', 35, 702, 180), it('FLY 03:30 TVL 01:15 DO 10 RESERVE 2', 566, 702, 188), ...head(670.5),
+    ...leg(643.5, 'KE1234Z', 'GMP', '2026-12-04 07:59', 'KIX', '2026-12-04 09:24', '32A', 'CAP', 'FLY', 'P1', '9000001', 'HONG GILDONG'),
+    ...crew(618.5, 'FO', 'FLY', 'F1', '9000002', 'KIM FO'),
+    ...leg(593.5, 'KE703', 'ICN', '2026-12-20 10:00', 'NRT', '2026-12-20 12:25', '32A', 'CAP', 'FLY', 'P1', '9000001', 'HONG GILDONG')],
+  [...head(709.5),
+    ...crew(682.5, 'CAP', 'FLY', 'P2', '9000003', 'PARK CAP'),
+    ...crew(657.5, 'FO', 'FLY', 'F1', '9000002', 'KIM FO'),
+    ...leg(632.5, 'DH1075', 'GMP', '2026-12-30 11:10', 'CJU', '2026-12-30 12:25', '22Q', 'CAP', 'FLY', 'P1', '9000004', 'CHOI CAP'),
+    ...crew(607.5, 'FO', 'FLY', 'F1', '9000005', 'JUNG FO'),
+    ...crew(582.5, 'CAP', 'TVL', '', '9000001', 'HONG GILDONG')]];
+}
+
+test('Crew Roster PDF: 칸 읽기 · 월 합계 · 3 Pilots · 편승', () => {
+  const rows = LS.rowsFromPdfItems(cwpPdfPages());
+  assert.equal(LS.detectFormat(rows), 'cwp');
+  const r = LS.importRoster(rows, { airlineFor: d => (d >= '2026-12-17' ? 'KE' : 'OZ') });
+  assert.equal(r.emp, '9000001');
+  assert.deepEqual(r.totals, { fly: 210, tvl: 75, do: 10, reserve: 2 });
+  assert.equal(r.add.length, 3);
+  const [a, b, dh] = r.add;
+  assert.equal(a.flightNumber, 'KE1234');
+  assert.equal(new Date(a.schedOut).toISOString().slice(11, 16), '22:59'); // KST 07:59 → 전날 22:59Z
+  assert.deepEqual(a.crewList, [{ name: 'KIM FO', rank: 'FO', code: 'F1', emp: '9000002', duty: 'FLY' }]);
+  assert.equal(a.dutyPattern, '');
+  assert.equal(b.dutyPattern, '3'); // 페이지를 넘어 이어진 승무원까지 3명 → 3 Pilots
+  assert.equal(b.crewList.length, 2);
+  assert.equal(dh.deadhead, true);
+  assert.equal(dh.fn, 'OBS');
+  assert.equal(dh.dutyCode, 'A');
+  assert.equal(dh.flightNumber, 'KE1075');
+  assert.equal(dh.schedFlight, 'DH1075');
+  assert.equal(r.deadheads, 1);
+  // 다시 가져오면 같은 비행 (편명 Z · OZ/KE 달라도)
+  const old = r.add.map(e => Object.assign({}, e, { flightNumber: e.flightNumber.replace(/^KE/, 'OZ'), crewList: e.crewList.map(c => ({ name: c.name })) }));
+  const r2 = LS.importRoster(rows, { existing: old });
+  assert.equal(r2.add.length, 0);
+  assert.equal(r2.cancelled.length, 0);
+  assert.equal(r2.updated.length, 3); // 사번 보완
+  assert.equal(r2.updated[0].crewList[0].emp, '9000002');
+});

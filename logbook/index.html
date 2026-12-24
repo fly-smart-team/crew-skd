@@ -307,6 +307,9 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 span.crew-name{font-weight:600;display:flex;gap:6px;align-items:baseline}span.crew-name small{color:var(--acc);font-weight:700}
 span.crew-duty{font-weight:700;text-align:center}span.crew-emp{color:var(--mute);font-size:.9rem}
 .crew-tl label{display:inline-flex;gap:4px;align-items:center;font-size:.9rem;white-space:nowrap}.crew-tl input{width:auto;min-height:0;margin:0}
+.crew-rear-head{margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
+.crew-rear-head b{display:flex;flex-direction:column;gap:2px}
+.crew-row.rear .crew-no{color:var(--acc)}
 .dc-help{grid-column:1/-1;margin:-4px 0 0}
 .ml-ref li{margin:0 0 6px;line-height:1.5}
 .al-chk{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:.95rem;min-height:42px}
@@ -400,13 +403,13 @@ span.crew-duty{font-weight:700;text-align:center}span.crew-emp{color:var(--mute)
       <input type="file" id="scanFile" accept="image/*" hidden>
       <input type="file" id="scanInto" accept="image/*" hidden>
       <input type="file" id="clFile" accept="image/*,application/pdf,.pdf" hidden>
-      <input type="file" id="skdFile" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+      <input type="file" id="skdFile" accept=".xls,.xlsx,.pdf,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       <details class="more" id="addMenu">
         <summary class="btn" aria-label="추가: 직접 입력, 시뮬레이터, 스케줄, 회사 로그"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary>
         <div class="menu" role="group" aria-label="추가">
           <button class="mi" id="addManual"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg><span>직접 입력<small>OFF·ON 없이도, 회사 로그 보고</small></span></button>
           <button class="mi" id="addSim"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>시뮬레이터<small>정기 훈련·평가, 이착륙 횟수</small></span></button>
-          <label class="mi" for="skdFile"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>스케줄 가져오기<small>MONTHLY SKD · Crew Roster 엑셀</small></span></label>
+          <label class="mi" for="skdFile"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>스케줄 가져오기<small>MONTHLY SKD 엑셀 · Crew Roster 엑셀·PDF</small></span></label>
           <label class="mi" for="clFile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg><span>회사 로그 가져오기<small>Flight Log PDF 또는 사진</small></span></label>
         </div>
       </details>
