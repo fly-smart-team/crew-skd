@@ -286,6 +286,11 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .co-page{min-width:0}
 /* 대한항공 Flight Log Report — 회사 PDF(Flight Voyage Record Detail, 1200×750pt)에서 잰 값 그대로:
    표 왼쪽 19.8pt · 첫 쪽 위 29.7pt(다음 쪽 19.8pt) · 제목줄 30.6pt · 머리줄 29.7pt · 줄 24pt · 글자 10pt(제목 15pt 굵게) · 왼쪽 안쪽 여백 8pt */
+.al-chk{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:.95rem;min-height:42px}
+.al-chk[hidden]{display:none}
+.al-chk input{width:22px;height:22px;min-height:0;margin:0}
+.stash-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;border-left:4px solid var(--acc)}
+.stash-act{display:inline-flex;gap:6px}
 .kdoc{width:1200pt;height:750pt;box-sizing:border-box;padding:30pt 0 0 20pt;margin:0 auto 16px;background:#fff;color:#000;overflow:hidden;font-family:Arial,Helvetica,"Liberation Sans",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .kdoc.kdoc-next{padding-top:20pt}
 .kr{border-collapse:collapse;width:1114pt;table-layout:fixed}

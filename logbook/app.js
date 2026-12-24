@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.15'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.16'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -260,7 +260,7 @@
         : LV.tab === 'up' ? '오늘과 앞으로 예정된 비행이 없습니다.<br><b>+ › 스케줄 가져오기</b>로 비행을 미리 넣어 두거나, 비행 후 <b>OOOI 화면 찍기</b>를 하세요.'
           : LV.tab === 'rec' ? '저장한 기록이 없습니다.<br>비행 후 MCDU의 <b>AOC › OOOI STATUS</b> 화면을 <b>OOOI 화면 찍기</b>로 찍으세요.'
             : '아직 기록이 없습니다.';
-      board.innerHTML = peopleHtml + sumHtml + staleHtml + `<p class="empty">${empty}</p>`;
+      board.innerHTML = stashHtml() + peopleHtml + sumHtml + staleHtml + `<p class="empty">${empty}</p>`;
     } else {
       // 달별로 묶어 그대로 순서 유지. 전체 탭은 '오늘' 위치에 구분선
       const months = [];
@@ -284,7 +284,7 @@
           if (part.length) html += `<ul class="board">${part.map(e => rowHtml(e, today)).join('')}</ul>`;
         });
       }
-      board.innerHTML = peopleHtml + sumHtml + staleHtml + html;
+      board.innerHTML = stashHtml() + peopleHtml + sumHtml + staleHtml + html;
     }
 
     // 연도 바로가기: 목록에 있는 해만, 누르면 그 해 첫 달 제목으로
@@ -1341,6 +1341,48 @@
     return p;
   }
 
+  /* ===================== 임시저장 =====================
+   * 편집 중인 내용을 이 기기(localStorage)에 계속 보관: 실수로 닫거나 앱이 꺼져도 로그북 탭에서 이어서 쓸 수 있음.
+   * 사진(원본 이미지)은 크기 때문에 보관하지 않음 */
+  const STASH_KEY = 'logbook-edit-draft';
+  const STASH_FIELDS = ['e', 'isNew', 'fromPlan', 'notes', 'screen', 'sched', 'outDate', 'hhmm', 'role', 'codeTouched', 'typeTouched', 'fnTouched', 'apTouched', 'lastReg', 'career'];
+  function readStash() { try { const v = JSON.parse(localStorage.getItem(STASH_KEY) || 'null'); return v && v.d && v.d.e ? v : null; } catch (err) { return null; } }
+  function writeStash() {
+    if (!D || !D.dirty) return;
+    const d = {}; STASH_FIELDS.forEach(k => { if (D[k] !== undefined) d[k] = D[k]; });
+    try { localStorage.setItem(STASH_KEY, JSON.stringify({ at: Date.now(), d })); } catch (err) { /* 저장 공간 없음 */ }
+  }
+  function clearStash() { try { localStorage.removeItem(STASH_KEY); } catch (err) { /* 무시 */ } }
+  let stashTimer = null;
+  const stashSoon = () => { if (!D) return; D.dirty = true; clearTimeout(stashTimer); stashTimer = setTimeout(writeStash, 400); };
+  ['input', 'change'].forEach(t => $('edBody').addEventListener(t, stashSoon));
+  $('edBody').addEventListener('click', ev => { if (ev.target.closest('[data-role]')) stashSoon(); });
+  const flushStash = () => { if ($('ed').open) { clearTimeout(stashTimer); writeStash(); } };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushStash(); });
+  window.addEventListener('pagehide', flushStash);
+  function stashLabel(st) {
+    const e = st.d.e, t = new Date(st.at);
+    const what = e.isSimulator ? '시뮬레이터' : [e.flightNumber && /\d/.test(e.flightNumber) ? e.flightNumber : '', e.origin || e.destination ? `${iataOf(e.origin) || '?'}→${iataOf(e.destination) || '?'}` : ''].filter(Boolean).join(' ') || '새 비행';
+    return `${what}${st.d.outDate ? ' · ' + st.d.outDate.slice(5).replace('-', '/') : ''} (${pad2(t.getMonth() + 1)}/${pad2(t.getDate())} ${pad2(t.getHours())}:${pad2(t.getMinutes())} 임시저장)`;
+  }
+  const iataOf = c => { const a = c && airports.get(c); return a && a.iata ? a.iata : (c || ''); };
+  function stashHtml() {
+    const st = readStash();
+    if (!st || ($('ed').open)) return '';
+    return `<div class="banner stash-bar"><span><b>임시저장된 비행</b> ${esc(stashLabel(st))}</span><span class="stash-act"><button class="btn sm pri" id="stashResume">이어서 쓰기</button><button class="btn sm" id="stashDrop">버리기</button></span></div>`;
+  }
+  function resumeStash() {
+    const st = readStash();
+    if (!st) return;
+    D = Object.assign({ notes: [], photo: null, photoUrl: null, screen: null, diag: null }, st.d, { dirty: true });
+    openEditor();
+    toast('임시저장한 내용을 불러왔습니다. (사진은 보관되지 않음)', 4000);
+  }
+  document.addEventListener('click', ev => {
+    if (ev.target.closest('#stashResume')) resumeStash();
+    else if (ev.target.closest('#stashDrop')) { if (confirm('임시저장한 내용을 버릴까요?')) { clearStash(); render(); } }
+  });
+
   function openEditor() {
     const e = D.e;
     $('edTitle').textContent = e.isSimulator ? '시뮬레이터' : D.fromPlan ? '예정 비행 기록하기' : D.isNew ? (D.notes.length || D.photoUrl ? '스캔 결과 확인' : '새 비행') : (e.flightNumber || '비행');
@@ -1395,6 +1437,7 @@
     await DB.putEntry(t);
     const i = S.entries.findIndex(x => x.id === t.id);
     if (i >= 0) S.entries[i] = t; else S.entries.push(t);
+    clearStash(); clearTimeout(stashTimer);
     closeEditor();
     render(true);
     toast('예정 비행으로 저장했습니다.');
@@ -1434,12 +1477,13 @@
         // 회사 로그에서 온 기록은 MCDU 칸과 한 줄 요약만 보이고 나머지는 접어 둠
         const fold = e.source === 'companylog' && !D.isNew && !D.fromPlan;
         const f = L.fnOf(e), sumLine = [({ PIC: 'CAP', SIC: 'F/O', PICUS: 'PICUS', RELIEF: 'CRZ', DUAL: 'Dual', OBS: 'OBS' }[f] || f) + (e.duty ? ` (${e.duty})` : ''),
-          e.takeoffs ? 'T/O' : '', e.landings ? 'L/D' : '', e.night ? '야간 ' + L.hmm(e.night) : '', e.instrument ? '계기 ' + L.hmm(e.instrument) : ''].filter(Boolean).join(' · ');
+          e.takeoffs ? 'T/O' : '', e.landings ? 'L/D' : '', e.autoland ? 'A/L' : '', e.night ? '야간 ' + L.hmm(e.night) : '', e.instrument ? '계기 ' + L.hmm(e.instrument) : ''].filter(Boolean).join(' · ');
         return `<details class="edmore"${fold ? '' : ' open'}><summary><span><b>이착륙 · Duty · 접근 · 시간 · 비고</b><small>${esc(sumLine)}</small></span></summary>`;
       })()}
       <div class="sec"><h3>T/O · L/D — 내가 한 이착륙</h3>
         <div class="role${D.role ? '' : ' need'}" id="role">${ROLES.map(r => `<button type="button" data-role="${r[0]}" aria-pressed="${D.role === r[0]}">${r[1]}</button>`).join('')}</div>
         ${D.role ? '' : '<p class="why">90일 이착륙 횟수에 들어가므로 꼭 골라 주세요.</p>'}
+        <label class="al-chk" id="alBox"${e.landings > 0 ? '' : ' hidden'}><input type="checkbox" data-chk="autoland" ${e.autoland ? 'checked' : ''}> 오토랜딩 (A/L) — 회사 Flight Log Report의 A/L 칸</label>
         <p class="help" style="margin-bottom:0">CRZ: 순항 교대 조종사 — ICAO 양식은 Co-pilot, FAA 양식은 SIC 칸에 들어갑니다. Observer: 기록만 남고 비행시간·누계에는 들어가지 않습니다.</p>
       </div>
       <div class="sec"><h3>Duty ${D.career ? `<span class="help">— 경력 단계 "${esc(D.career.title || L.FUNCTIONS[D.career.fn].label)}" 기준</span>` : ''}</h3><div class="grid">
@@ -1466,6 +1510,7 @@
       </div><textarea data-f="remarks" rows="2" style="margin-top:8px" placeholder="비고">${esc(e.remarks)}</textarea></div>
       </details>
       <div class="actions">
+        <button type="button" class="btn" id="saveTemp">임시저장 (나중에 이어서)</button>
         ${D.fromPlan || D.isNew ? '<button type="button" class="btn" id="savePlan">예정으로 저장 (비행 전)</button>' : ''}
         ${D.isNew ? '' : `<button class="btn danger" id="edDelete">${e.planned ? '이 예정 비행 삭제' : '이 기록 삭제'}</button>`}
       </div>`;
@@ -1558,6 +1603,7 @@
     }));
     if ($('apCount')) $('apCount').addEventListener('change', ev => { e.approaches = +ev.target.value; D.apTouched = true; });
     if ($('apType')) $('apType').addEventListener('change', ev => { e.approachType = ev.target.value; D.apTouched = true; });
+    if ($('saveTemp')) $('saveTemp').addEventListener('click', stashTemp);
     if ($('savePlan')) $('savePlan').addEventListener('click', () => savePlanned().catch(err => toast('저장 실패: ' + err.message, 6000)));
     const fnSel = $('fnSel');
     if (fnSel) fnSel.addEventListener('change', () => {
@@ -1622,6 +1668,7 @@
   }
 
   function refreshComputed() {
+    if ($('alBox')) { const ld = D.e.landings > 0; $('alBox').hidden = !ld; if (!ld && D.e.autoland) { D.e.autoland = false; $('alBox').querySelector('input').checked = false; } }
     const e = D.e;
     if (!e.isSimulator) {
       for (const k of ['out', 'off', 'on', 'in']) {
@@ -1692,6 +1739,7 @@
     await DB.putEntry(target);
     const i = S.entries.findIndex(x => x.id === target.id);
     if (i >= 0) S.entries[i] = target; else S.entries.push(target);
+    clearStash(); clearTimeout(stashTimer);
     closeEditor();
     render();
     toast(D && (D.isNew || D.fromPlan) ? '저장했습니다.' : '고쳤습니다.');
@@ -1701,6 +1749,7 @@
   async function deleteDraft() {
     if (!confirm('이 기록을 삭제할까요?')) return;
     const e = Object.assign({}, D.e, { deleted: true, updatedAt: Date.now() }); // 다른 기기에도 삭제가 전달되도록 표시만 남김
+    clearStash(); clearTimeout(stashTimer);
     await DB.putEntry(e);
     await DB.deletePhoto(e.id).catch(() => {});
     const i = S.entries.findIndex(x => x.id === e.id);
@@ -1717,9 +1766,22 @@
   }
   $('ed').addEventListener('close', () => { if (D && D.photoUrl) URL.revokeObjectURL(D.photoUrl); });
   $('edCancel').addEventListener('click', () => {
-    if (D && D.isNew && D.notes.length && !confirm('스캔한 내용을 저장하지 않고 닫을까요?')) return;
+    if (D && D.dirty) {
+      // 고친 내용이 있으면: [확인] 임시저장하고 닫기 · [취소] 버리고 닫기
+      if (confirm('저장하지 않은 내용이 있습니다.\n\n[확인] 임시저장하고 닫기 (로그북 탭에서 이어서 쓰기)\n[취소] 버리고 닫기')) { stashTemp(); return; }
+      clearStash();
+    } else if (D && D.isNew && D.notes.length && !confirm('스캔한 내용을 저장하지 않고 닫을까요?')) return;
+    else if (D && D.isNew && D.notes.length) clearStash();
     closeEditor();
+    render();
   });
+  /** 임시저장 버튼: 지금 내용을 이 기기에 보관하고 닫음 */
+  function stashTemp() {
+    if (!D) return;
+    D.dirty = true; clearTimeout(stashTimer); writeStash();
+    closeEditor(); render();
+    toast('임시저장했습니다. 로그북 탭 맨 위 "이어서 쓰기"로 계속할 수 있습니다.', 4000);
+  }
   $('edSave').addEventListener('click', () => saveDraft().catch(err => toast('저장 실패: ' + err.message, 6000)));
   $('photoClose').addEventListener('click', () => $('photoDlg').close());
   // + 메뉴: 하나 고르면 닫고, 바깥을 누르면 닫음
