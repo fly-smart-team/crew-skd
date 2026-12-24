@@ -293,6 +293,20 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .ml-ev{display:flex;flex-wrap:wrap;gap:6px 14px}.ml-ev label{display:inline-flex;gap:6px;align-items:center;font-size:.92rem}
 .ml-ev input{width:auto;min-height:0}
 .ml-def{text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.crew-box{grid-column:1/-1;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card)}
+.crew-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--ink);padding:8px 12px;font:inherit;font-weight:600;min-height:40px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink)}
+.crew-list{list-style:none;margin:0;padding:0}
+.crew-row{display:grid;grid-template-columns:26px 1fr 118px;grid-template-areas:"no name duty" "no emp tl";gap:6px 8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.crew-row:first-child{border-top:0}
+.crew-no{grid-area:no;font-weight:700;color:var(--mute);align-self:start;padding-top:10px}
+.crew-name{grid-area:name;min-width:0}.crew-duty{grid-area:duty;min-width:0}.crew-emp{grid-area:emp;min-width:0}.crew-tl{grid-area:tl;display:flex;gap:10px;justify-content:flex-end}
+span.crew-name{font-weight:600;display:flex;gap:6px;align-items:baseline}span.crew-name small{color:var(--acc);font-weight:700}
+span.crew-duty{font-weight:700;text-align:center}span.crew-emp{color:var(--mute);font-size:.9rem}
+.crew-tl label{display:inline-flex;gap:4px;align-items:center;font-size:.9rem;white-space:nowrap}.crew-tl input{width:auto;min-height:0;margin:0}
 .dc-help{grid-column:1/-1;margin:-4px 0 0}
 .ml-ref li{margin:0 0 6px;line-height:1.5}
 .al-chk{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:.95rem;min-height:42px}

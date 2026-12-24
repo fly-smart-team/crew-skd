@@ -257,3 +257,12 @@ npm test        # 저장소 루트에서
 입력 화면 Duty 칸의 **근무 패턴**(2 Pilots · 2 Sets · 3 Pilots · 시험비행)과 역할로 FCRM 6.3 Duty Code를 자동으로 정함:
 기장 C (교관 L · 심사 K), 부기장 F, 감독받는 기장 R, 교육 T, 순항 교대 기장 D(Relief Captain) · 부기장 F, 옵저버 O → 2 Sets는 앞에 2, 3 Pilots는 앞에 3, 시험비행은 SC · SD · SF.
 **Duty Code** 칸에서 직접 고를 수도 있음(예 3E 항로기장). 정비기록부 DUTY · 회사 Flight Log Report · 목록 표시(예 "CAP 3C")에 쓰임. 저장은 `dutyCode` (앱 내부 역할 글자 `duty`와 분리).
+
+## 조종사 구성 2P~5P (v1.20)
+
+입력 화면 Duty 칸의 **조종사 구성**: 2P · 3P · 4P · 5P를 고르고 줄마다 이름 · 사번 · Duty Code. 1번 줄 순서는 기장 먼저(나는 설정의 영문 이름·사번, 코드는 위 Duty Code).
+- 3P면 3 Pilots, 4P·5P면 2 Sets로 근무 패턴이 자동으로 맞춰지고(직접 바꿀 수 있음), 패턴을 바꾸면 모든 줄 코드 앞자리(2·3·S)가 같이 바뀜.
+- 짝 조종사는 기본으로 내가 기장이면 F, 부기장이면 C.
+- 줄마다 **T/O · L/D** 선택 = 정비기록부 ⑦ CREW 칸 번호. 내 역할(PF·PM…)에 맞춰 기본값이 정해짐.
+- 이 표에서 기장 이름(ICAO 8번 칸)·함께 탄 조종사가 자동으로 채워져 검색·출력에 그대로 쓰임. 정비기록부 "옮겨 적을 값"에 CREW 1~5와 CREW(T/O · L/D)가 나옴.
+- 저장 칸: `pilots` [{name, empNo, duty, me}], `crewTO`, `crewLD`.

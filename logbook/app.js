@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.19'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.20'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1277,7 +1277,13 @@
     if (e.isSimulator) return {};
     const code = e.dutyCode || (e.source === 'companylog' ? e.duty : '') || '';
     const pat = e.dutyPattern != null && e.dutyPattern !== '' ? e.dutyPattern : splitDutyCode(code)[0];
-    return { dutyPat: pat, dutyManual: !!e.dutyCode && e.dutyCode !== autoDutyCode(e, pat) };
+    if (!Array.isArray(e.pilots) || !e.pilots.length) {
+      e.pilots = buildPilots(e, pat);
+      const rk = p => (p.me ? rankOf({ duty: autoDutyCode(e, pat) }) : p.name ? rankOf(p) : 100); // 기장 먼저, 빈 줄은 끝
+      e.pilots.sort((a, b) => rk(a) - rk(b));
+      if (e.crewTO == null && e.crewLD == null) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; }
+    } else e.pilots = e.pilots.map(p => Object.assign({}, p));
+    return { dutyPat: pat, dutyManual: !!e.dutyCode && e.dutyCode !== autoDutyCode(e, pat), patTouched: !!e.dutyPattern || e.pilots.length > 2 };
   }
 
   /** 그 날짜의 경력 단계로 역할·기종 기본값 채우기 (사용자가 직접 고친 뒤에는 안 바꿈) */
@@ -1385,7 +1391,7 @@
    * 편집 중인 내용을 이 기기(localStorage)에 계속 보관: 실수로 닫거나 앱이 꺼져도 로그북 탭에서 이어서 쓸 수 있음.
    * 사진(원본 이미지)은 크기 때문에 보관하지 않음 */
   const STASH_KEY = 'logbook-edit-draft';
-  const STASH_FIELDS = ['e', 'isNew', 'fromPlan', 'notes', 'screen', 'sched', 'outDate', 'hhmm', 'role', 'codeTouched', 'typeTouched', 'fnTouched', 'apTouched', 'dutyPat', 'dutyTouched', 'dutyManual', 'lastReg', 'career'];
+  const STASH_FIELDS = ['e', 'isNew', 'fromPlan', 'notes', 'screen', 'sched', 'outDate', 'hhmm', 'role', 'codeTouched', 'typeTouched', 'fnTouched', 'apTouched', 'dutyPat', 'dutyTouched', 'dutyManual', 'patTouched', 'toldTouched', 'lastReg', 'career'];
   function readStash() { try { const v = JSON.parse(localStorage.getItem(STASH_KEY) || 'null'); return v && v.d && v.d.e ? v : null; } catch (err) { return null; } }
   function writeStash() {
     if (!D || !D.dirty) return;
@@ -1531,8 +1537,7 @@
         <div class="field"><label for="dpSel">근무 패턴</label><select id="dpSel">${DUTY_PATTERNS.map(([v, t]) => `<option value="${v}"${(D.dutyPat || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
         <div class="field"><label for="dcSel">Duty Code (정비기록부 · 회사 Log)</label><select id="dcSel"></select></div>
         <p class="help dc-help">FCRM 6.3: 2 Sets는 코드 앞에 2 (2C · 2D · 2F), 3 Pilots는 앞에 3 (3C · 3D · 3F), 같은 편에 기장 2명이면 PIC C · Relief Captain D. "자동"은 위 역할·교관·심사 체크와 근무 패턴으로 정해집니다.</p>
-        <div class="field" id="picNameBox"><label>기장 이름 (ICAO 8번 칸)</label><input data-f="picName" value="${esc(e.picName)}" placeholder="HONG GILDONG" autocomplete="off" list="crewNames"></div>
-        <div class="field"><label>함께 탄 조종사 (여럿이면 쉼표)</label><input data-f="copilotName" value="${esc(e.copilotName)}" placeholder="KIM CHULSOO" autocomplete="off" list="crewNames"></div>
+        <div class="crew-box" id="crewBox"></div>
         <datalist id="crewNames">${L.crewIndex(S.entries).slice(0, 200).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
         <div class="field"><label>추가 역할</label>
           <label style="display:inline-flex;gap:6px;align-items:center;margin-right:14px"><input type="checkbox" data-chk="instructing" ${L.instructingOf(e) ? 'checked' : ''} style="width:auto;min-height:0"> 교관 비행 (IP)</label>
@@ -1576,6 +1581,125 @@
       ${D.isNew ? '' : '<div class="actions"><button class="btn danger" id="edDelete">이 기록 삭제</button></div>'}`;
   }
 
+  /* ===================== 조종사 구성 (2P~5P, 각자 Duty Code) ===================== */
+
+  const myName = () => { const pf = S.settings.profile || {}, kh = S.settings.keHeader || {}; return (pf.nameEn || kh.name || pf.name || '').toUpperCase(); };
+  const myEmp = () => { const pf = S.settings.profile || {}, kh = S.settings.keHeader || {}; return pf.empNoKe || kh.empNo || pf.empNo || ''; };
+  const PIC_BASES = ['C', 'L', 'K', 'P', 'G', 'M'];
+  const RANK_ORDER = ['C', 'L', 'K', 'P', 'G', 'M', 'E', 'D', 'U', 'R', 'F', 'Q', 'J', 'T', 'SL', 'Z', 'X', 'V', 'A', 'O'];
+  const PAT_BY_COUNT = { 2: '', 3: '3', 4: '2', 5: '2' };
+
+  /** 저장된 조종사 표가 없으면 스케줄 승무원·기장/함께 탄 조종사 칸으로 만듦 (나는 설정의 영문 이름·사번) */
+  function buildPilots(e, pat) {
+    const meFn = L.fnOf(e), known = new Set();
+    const key = n => String(n || '').toUpperCase().replace(/\s+/g, '');
+    const me = { me: true, name: myName(), empNo: myEmp(), duty: '' };
+    known.add(key(me.name));
+    const others = [];
+    const guess = (name, code, rank) => {
+      const c = String(code || '').toUpperCase();
+      if (c && CL.DUTY_CODES && CL.DUTY_CODES[splitDutyCode(c)[1]]) return splitDutyCode(c)[1];
+      if (/CAP|CAPT|기장/i.test(rank || '')) return 'C';
+      if (/F\/?O|부기장/i.test(rank || '')) return 'F';
+      if (key(name) === key(e.picName)) return 'C';
+      return meFn === 'PIC' ? 'F' : meFn === 'SIC' ? 'C' : '';
+    };
+    const add = (name, code, rank) => { const k = key(name); if (!k || known.has(k) || k === 'SELF') return; known.add(k); others.push({ name: String(name).trim().toUpperCase(), empNo: '', duty: withPattern(guess(name, code, rank), pat) }); };
+    add(e.picName, 'C');
+    String(e.copilotName || '').split(/[,/·]/).forEach(n => add(n));
+    (e.crewList || []).forEach(c => add(c.name, c.code, c.rank));
+    const list = [me].concat(others).slice(0, 5);
+    while (list.length < 2) list.push({ name: '', empNo: '', duty: '' });
+    list.forEach(p => { if (!p.me && !p.duty && !list.some(o => !o.me && o.duty)) p.duty = pairDuty(e, pat); });
+    return list;
+  }
+  const rankOf = p => { const i = RANK_ORDER.indexOf(splitDutyCode(p.duty)[1]); return i < 0 ? 99 : i; };
+
+  /** 짝 조종사 기본 코드: 내가 기장(C·L·K…)이면 F, 아니면 C — 근무 패턴 앞자리 포함 */
+  function pairDuty(e, pat) { return withPattern(PIC_BASES.includes(splitDutyCode(autoDutyCode(e, pat))[1]) ? 'F' : 'C', pat); }
+  /** 짝(기장↔부기장)이 아직 없으면 이 줄을 짝으로 */
+  function fillPair(e, p, pat) {
+    if (p.me || p.duty) return;
+    const want = splitDutyCode(pairDuty(e, pat))[1];
+    if (!(e.pilots || []).some(o => !o.me && o !== p && splitDutyCode(o.duty)[1] === want)) p.duty = pairDuty(e, pat);
+  }
+
+  /** T/O·L/D 한 조종사 줄 번호 기본값: 내가 했으면 나, 아니면 짝 (내가 기장이면 부기장, 부기장이면 기장) */
+  function defaultTOLD(e) {
+    const ps = e.pilots || [], mi = ps.findIndex(p => p.me);
+    const myBase = splitDutyCode(keDuty(e))[1];
+    const pairIdx = ps.findIndex(p => !p.me && p.name && (PIC_BASES.includes(myBase) ? splitDutyCode(p.duty)[1] === 'F' : PIC_BASES.includes(splitDutyCode(p.duty)[1])));
+    const other = pairIdx >= 0 ? pairIdx + 1 : null;
+    const onDuty = !['RELIEF', 'OBS'].includes(L.fnOf(e));
+    return { to: e.takeoffs > 0 ? mi + 1 : onDuty ? other : null, ld: e.landings > 0 ? mi + 1 : onDuty ? other : null };
+  }
+
+  /** 기존 칸과 맞춤: 기장 이름(ICAO 8번 칸)·함께 탄 조종사 (검색·출력에 씀) */
+  function syncCrewNames(e) {
+    const others = (e.pilots || []).filter(p => !p.me && p.name.trim());
+    if (L.fnOf(e) === 'PIC') { e.picName = ''; e.copilotName = others.map(p => p.name).join(', '); return; }
+    const pic = others.find(p => PIC_BASES.includes(splitDutyCode(p.duty)[1])) || null;
+    e.picName = pic ? pic.name : '';
+    e.copilotName = others.filter(p => p !== pic).map(p => p.name).join(', ');
+  }
+
+  function renderCrew() {
+    const box = $('crewBox'), e = D.e;
+    if (!box || e.isSimulator) return;
+    const ps = e.pilots, pat = D.dutyPat || '';
+    const codes = pat === 'S' ? ['SC', 'SD', 'SF'] : DUTY_BASES.map(b => withPattern(b, pat));
+    const opt = (cur) => `<option value="">Duty 선택</option>` + (cur && !codes.includes(cur) ? `<option selected>${esc(cur)}</option>` : '') +
+      codes.map(c => { const info = CL.DUTY_CODES && CL.DUTY_CODES[splitDutyCode(c)[1]]; return `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}${info ? ' ' + esc(info.label.split(' — ')[0]) : ''}</option>`; }).join('');
+    box.innerHTML = `
+      <div class="crew-head"><b>조종사 구성</b><span class="seg" role="group" aria-label="조종사 수">${[2, 3, 4, 5].map(n => `<button type="button" data-crewn="${n}" aria-pressed="${ps.length === n}">${n}P</button>`).join('')}</span></div>
+      <ol class="crew-list">${ps.map((p, i) => `
+        <li class="crew-row${p.me ? ' me' : ''}" data-ci="${i}">
+          <span class="crew-no">${i + 1}</span>
+          ${p.me ? `<span class="crew-name">${esc(p.name || '설정에 영문 이름 넣기')}<small>나</small></span>` : `<input class="crew-name" data-cf="name" value="${esc(p.name)}" placeholder="CREW NAME" autocapitalize="characters" autocomplete="off" list="crewNames">`}
+          ${p.me ? `<span class="crew-duty mono" title="위 Duty Code">${esc(keDuty(e) || '—')}</span>` : `<select class="crew-duty" data-cf="duty" aria-label="${i + 1}번 Duty">${opt(p.duty)}</select>`}
+          ${p.me ? `<span class="crew-emp mono">${esc(p.empNo || '사번 —')}</span>` : `<input class="crew-emp mono" data-cf="empNo" value="${esc(p.empNo)}" placeholder="EMP NO." inputmode="numeric" autocomplete="off">`}
+          <span class="crew-tl"><label><input type="radio" name="crewTO" value="${i + 1}" ${e.crewTO === i + 1 ? 'checked' : ''}> T/O</label><label><input type="radio" name="crewLD" value="${i + 1}" ${e.crewLD === i + 1 ? 'checked' : ''}> L/D</label></span>
+        </li>`).join('')}</ol>
+      <p class="help" style="margin:4px 0 0">줄 번호가 정비기록부 ③ 비행기록 순서이고, T/O · L/D는 ⑦ CREW 칸(이륙·착륙한 조종사 번호)입니다. 3P면 3 Pilots, 4P·5P면 2 Sets로 근무 패턴이 맞춰집니다(바꿀 수 있음).</p>`;
+  }
+
+  function bindCrew() {
+    const box = $('crewBox'), e = D.e;
+    if (!box) return;
+    box.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-crewn]');
+      if (!b) return;
+      const n = +b.dataset.crewn, ps = e.pilots;
+      while (ps.length < n) { const p = { name: '', empNo: '', duty: '' }; ps.push(p); fillPair(e, p, D.dutyPat || ''); }
+      while (ps.length > n) { const i = ps.map((p, k) => (!p.me ? k : -1)).filter(k => k >= 0).pop(); ps.splice(i, 1); }
+      if (e.crewTO > n) e.crewTO = null; if (e.crewLD > n) e.crewLD = null;
+      if (!D.patTouched) setPattern(PAT_BY_COUNT[n]);
+      syncCrewNames(e); renderCrew(); refreshComputed(); stashSoon();
+    });
+    box.addEventListener('input', ev => {
+      const el = ev.target, row = el.closest('[data-ci]');
+      if (!row || !el.dataset.cf) return;
+      const p = e.pilots[+row.dataset.ci];
+      p[el.dataset.cf] = el.dataset.cf === 'name' ? el.value.toUpperCase() : el.value.trim();
+      if (el.dataset.cf === 'name' && !p.duty) { fillPair(e, p, D.dutyPat || ''); if (p.duty) { const sel = row.querySelector('[data-cf=duty]'); if (sel) sel.value = p.duty; } }
+      if (el.dataset.cf === 'duty' && !D.toldTouched) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; renderCrew(); }
+      syncCrewNames(e); refreshMlog();
+    });
+    box.addEventListener('change', ev => {
+      const el = ev.target;
+      if (el.name === 'crewTO' || el.name === 'crewLD') { e[el.name] = +el.value; D.toldTouched = true; refreshMlog(); }
+      if (el.dataset.cf === 'name') { el.value = el.value.toUpperCase(); }
+    });
+  }
+
+  /** 근무 패턴을 바꾸면 다른 조종사들 코드의 앞자리(2·3·S)도 같이 바꿈 */
+  function setPattern(pat) {
+    D.dutyPat = pat; D.e.dutyPattern = pat;
+    if ($('dpSel')) $('dpSel').value = pat;
+    if (D.dutyManual) { const [, b] = splitDutyCode(D.e.dutyCode); D.e.dutyCode = withPattern(b, pat); }
+    (D.e.pilots || []).forEach(p => { if (!p.me && p.duty) p.duty = withPattern(splitDutyCode(p.duty)[1], pat); });
+  }
+
   /* ===================== 정비기록부 (Flight and Maintenance Log, FCRM 6.3) ===================== */
 
   const MON3 = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -1594,9 +1718,10 @@
     return [
       ['A/C NO.', e.registration || '—'],
       ['DATE (UTC)', e.out != null ? ddmmmyy(e.out) : '—'],
-      ['CREW NAME', (pf.nameEn || kh.name || pf.name || '—').toUpperCase()],
-      ['EMP NO.', pf.empNoKe || kh.empNo || pf.empNo || '—'],
+      ...((e.pilots && e.pilots.length ? e.pilots : [{ me: true }]).map((p, i) => [`CREW ${i + 1}${p.me ? ' (나)' : ''}`,
+        [(p.me ? (pf.nameEn || kh.name || pf.name || '') : p.name || '').toUpperCase() || '—', (p.me ? (pf.empNoKe || kh.empNo || pf.empNo) : p.empNo) || '—', (p.me ? keDuty(e) : p.duty) || '—'].join(' · ')])),
       ['DUTY', keDuty(e) || '—'],
+      ['CREW (T/O · L/D)', `${e.crewTO || '—'} · ${e.crewLD || '—'}`],
       ['FLT NO.', e.flightNumber || '—'],
       ['ROUTE', `${iata(e.origin)} – ${iata(e.destination)}`],
       ['TYPE', mlTypeText(m)],
@@ -1791,6 +1916,7 @@
     if ($('apType')) $('apType').addEventListener('change', ev => { e.approachType = ev.target.value; D.apTouched = true; });
     if ($('saveTemp')) $('saveTemp').addEventListener('click', stashTemp);
     bindMlog();
+    bindCrew(); renderCrew();
     if ($('savePlan')) $('savePlan').addEventListener('click', () => savePlanned().catch(err => toast('저장 실패: ' + err.message, 6000)));
     const fnSel = $('fnSel');
     if (fnSel) fnSel.addEventListener('change', () => {
@@ -1801,9 +1927,9 @@
     });
     body.querySelectorAll('[data-chk]').forEach(el => el.addEventListener('change', () => { e[el.dataset.chk] = el.checked; recalcDraft(); refreshComputed(); }));
     if ($('dpSel')) $('dpSel').addEventListener('change', ev => {
-      D.dutyPat = ev.target.value; e.dutyPattern = D.dutyPat; D.dutyTouched = true;
-      if (D.dutyManual) { const [, b] = splitDutyCode(e.dutyCode); e.dutyCode = withPattern(b, D.dutyPat); } // 직접 고른 코드도 패턴만 바꿔 줌
-      refreshComputed();
+      D.dutyTouched = true; D.patTouched = true;
+      setPattern(ev.target.value); // 직접 고른 코드·다른 조종사 코드도 앞자리만 바꿔 줌
+      syncCrewNames(e); renderCrew(); refreshComputed();
     });
     if ($('dcSel')) $('dcSel').addEventListener('change', ev => {
       D.dutyTouched = true; D.dutyManual = !!ev.target.value;
@@ -1833,7 +1959,9 @@
       body.querySelectorAll('[data-role]').forEach(x => x.setAttribute('aria-pressed', x === b));
       $('role').classList.remove('need');
       const why = body.querySelector('.why'); if (why) why.remove();
-      recalcDraft(); refreshComputed();
+      recalcDraft();
+      if (!D.toldTouched) { const t = defaultTOLD(e); e.crewTO = t.to; e.crewLD = t.ld; }
+      renderCrew(); refreshComputed();
     }));
     const durField = (id, key, manualKey, autoBtn) => {
       const el = $(id);
@@ -1881,6 +2009,8 @@
 
   function refreshComputed() {
     refreshDuty();
+    const md = document.querySelector('.crew-row.me .crew-duty'); if (md) md.textContent = keDuty(D.e) || '—';
+    if (D.e.pilots && !D.e.isSimulator) syncCrewNames(D.e);
     refreshMlog();
     if ($('alBox')) { const ld = D.e.landings > 0; $('alBox').hidden = !ld; if (!ld && D.e.autoland) { D.e.autoland = false; $('alBox').querySelector('input').checked = false; } }
     const e = D.e;
@@ -1904,7 +2034,7 @@
       if (document.activeElement !== ii) ii.value = L.hmm(e.instrument);
       if (document.activeElement !== fi) fi.value = L.hmm(e.ifr != null ? e.ifr : e.block);
       $('ifrAuto').hidden = !e.ifrManual;
-      $('picNameBox').hidden = L.fnOf(e) === 'PIC' || L.fnOf(e) === 'OBS';
+      if ($('picNameBox')) $('picNameBox').hidden = L.fnOf(e) === 'PIC' || L.fnOf(e) === 'OBS';
       for (const f of ['aircraftType', 'registration']) {
         const el = document.querySelector(`[data-f="${f}"]`);
         if (el && document.activeElement !== el && el.value !== (e[f] || '')) el.value = e[f] || '';
@@ -2490,7 +2620,7 @@
       if (base) {
         // 이 기기에만 있는 정보(함께 탄 사람, 접근, 메모, 사진, 편명 표기)는 그대로 두고 시각·시간만 회사 로그 값으로
         Object.assign(e, { id: base.id, createdAt: base.createdAt, copilotName: base.copilotName, picName: base.picName, crew: base.crew, crewList: base.crewList,
-          remarks: base.remarks, hasPhoto: base.hasPhoto });
+          remarks: base.remarks, hasPhoto: base.hasPhoto, pilots: base.pilots, crewTO: base.crewTO, crewLD: base.crewLD, dutyPattern: base.dutyPattern, mlog: base.mlog });
         if (!base.planned) {
           Object.assign(e, { approaches: base.approaches, approachType: base.approachType, holding: base.holding, examining: base.examining,
             flightNumber: base.source === 'companylog' ? e.flightNumber : base.flightNumber || e.flightNumber, aircraftType: base.aircraftType || e.aircraftType, off: base.off, on: base.on });
