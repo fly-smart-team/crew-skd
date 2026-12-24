@@ -439,7 +439,7 @@
       logDate: r.logDate, aircraftType: r.aircraftType, registration: r.registration,
       flightNumber: /^\d/.test(r.flightNumber) ? ((opts && opts.airline) || '') + r.flightNumber : r.flightNumber,
       origin: o ? o.icao : r.origin, destination: d ? d.icao : r.destination, irregular: r.irregular,
-      fn, instructing: r.instructing != null ? !!r.instructing : /I$/.test(r.duty || ''), examining: !!r.examining, duty: r.duty, out: r.out, in: r.in,
+      fn, instructing: r.instructing != null ? !!r.instructing : /I$/.test(r.duty || ''), examining: !!r.examining, duty: r.duty, dutyCode: r.duty ? String(r.duty).toUpperCase() : '', out: r.out, in: r.in,
       block: r.block || 0, flight: r.flight || 0, night: r.night || 0, instrument: r.instrument || 0,
       nightManual: true, instrumentManual: true, takeoffs: r.takeoff ? 1 : 0, landings: r.landing ? 1 : 0,
       approaches: 0, approachType: '', source: 'companylog'

@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.18'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.19'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -209,7 +209,7 @@
       e.isSimulator ? '' : L.crewNamesOf(e).slice(0, 2).join(', ')].filter(Boolean).map(esc).join(' · ');
     // Duty는 날짜 아래, T/O·L/D·야간은 시간 아래 — 편명·구간이 잘리지 않게 (가운데 표시는 예정·사진 같은 드문 것만)
     const duty = e.isSimulator ? 'SIM' : ({ PIC: 'CAP', SIC: 'F/O', PICUS: 'PICUS', RELIEF: 'CRZ', DUAL: 'Dual', OBS: 'OBS' }[L.fnOf(e)] || '') +
-      (L.instructingOf(e) ? ' IP' : '') + (e.examining ? ' 평가' : '');
+      (L.instructingOf(e) ? ' IP' : '') + (e.examining ? ' 평가' : '') + (() => { const c = e.isSimulator ? '' : keDuty(e); return /^([23]|S[CDF]$)/.test(c) ? ' ' + c : ''; })();
     const badges = e.planned ? [
       '<span class="badge plan">예정</span>',
       e.roleSure === false ? '<span class="badge warn">역할 확인</span>' : ''
@@ -1019,11 +1019,41 @@
     $('prInfo').textContent = `회사 Flight Log · ${rows.length}편 · ${N}쪽 · A4 세로, 회사 AFLIS 출력과 같은 모양 · R/O·R/I는 UTC · 페이지당 줄 수는 쓰지 않음(쪽에 맞춰 자동)`;
   }
 
-  /** 회사 Duty Code (FCRM 6.3 비행기록 DUTY 칸·Flight Log Report Duty Code) */
+  /**
+   * 회사 Duty Code (FCRM 6.3 비행기록 DUTY 칸 · Flight Log Report Duty Code).
+   * 저장은 e.dutyCode (e.duty는 앱 내부 역할 글자라 다시 계산될 때 덮어써짐). 예전 회사 로그 기록은 e.duty에 회사 코드가 있음
+   */
   function keDuty(e) {
-    if (e.duty) return e.duty;
+    if (e.dutyCode) return e.dutyCode;
+    if (e.source === 'companylog' && e.duty) return e.duty;
+    return autoDutyCode(e, e.dutyPattern || '');
+  }
+  /** 근무 패턴 (FCRM 6.3 Note): '' 2 Pilots, '2' 2 Sets(앞에 2), '3' 3 Pilots(앞에 3), 'S' 시험비행(SC·SD·SF) */
+  const DUTY_PATTERNS = [['', '2 Pilots (기본)'], ['2', '2 Sets'], ['3', '3 Pilots'], ['S', '시험비행']];
+  const DUTY_BASES = ['C', 'D', 'E', 'F', 'L', 'SL', 'R', 'T', 'P', 'Q', 'K', 'M', 'G', 'J', 'U', 'Z', 'X', 'V', 'A', 'O'];
+  /** 역할 → 기본 코드: 기장 C(교관 L · 심사관 K), 부기장 F, 감독받는 기장 R, 교육 T, 순항 교대는 기장이면 D(Relief Captain) 부기장이면 F, 옵저버 O */
+  function baseDutyCode(e) {
     const f = L.fnOf(e);
-    return f === 'PIC' ? (L.instructingOf(e) ? 'L' : 'C') : f === 'SIC' ? 'F' : f === 'PICUS' ? 'R' : f === 'RELIEF' ? 'D' : f === 'DUAL' ? 'T' : f === 'OBS' ? 'O' : '';
+    if (f === 'PIC') return L.instructingOf(e) ? 'L' : e.examining ? 'K' : 'C';
+    if (f === 'SIC') return 'F';
+    if (f === 'PICUS') return 'R';
+    if (f === 'DUAL') return 'T';
+    if (f === 'OBS') return 'O';
+    if (f === 'RELIEF') { const c = L.careerAt(S.settings.careers, e.logDate || todayIn(S.settings.tz)); return c && c.fn !== 'PIC' ? 'F' : 'D'; }
+    return '';
+  }
+  function withPattern(base, pat) {
+    if (!base) return '';
+    if (pat === 'S') return ['C', 'D', 'F'].includes(base) ? 'S' + base : base;
+    return (pat || '') + base;
+  }
+  const autoDutyCode = (e, pat) => withPattern(baseDutyCode(e), pat);
+  /** "3C" → ['3', 'C'], "SD" → ['S', 'D'], "SL" → ['', 'SL'] */
+  function splitDutyCode(code) {
+    const c = String(code || '').toUpperCase();
+    if (/^S[CDF]$/.test(c)) return ['S', c[1]];
+    const m = /^([23])(.+)$/.exec(c);
+    return m ? [m[1], m[2]] : ['', c];
   }
 
   /** 대한항공 Flight Log Report에 들어갈 줄과 머리말 (화면 미리보기와 PDF가 같이 씀) */
@@ -1240,7 +1270,14 @@
       outDate: e.out != null ? utcDate(e.out) : utcDate(Date.now()),
       hhmm: { out: hh(e.out), off: hh(e.off), on: hh(e.on), in: hh(e.in) },
       role: role ? role[0] : null
-    }, extra || {});
+    }, dutyInit(e), extra || {});
+  }
+  /** 편집 시작 때 근무 패턴·Duty Code 상태 */
+  function dutyInit(e) {
+    if (e.isSimulator) return {};
+    const code = e.dutyCode || (e.source === 'companylog' ? e.duty : '') || '';
+    const pat = e.dutyPattern != null && e.dutyPattern !== '' ? e.dutyPattern : splitDutyCode(code)[0];
+    return { dutyPat: pat, dutyManual: !!e.dutyCode && e.dutyCode !== autoDutyCode(e, pat) };
   }
 
   /** 그 날짜의 경력 단계로 역할·기종 기본값 채우기 (사용자가 직접 고친 뒤에는 안 바꿈) */
@@ -1348,7 +1385,7 @@
    * 편집 중인 내용을 이 기기(localStorage)에 계속 보관: 실수로 닫거나 앱이 꺼져도 로그북 탭에서 이어서 쓸 수 있음.
    * 사진(원본 이미지)은 크기 때문에 보관하지 않음 */
   const STASH_KEY = 'logbook-edit-draft';
-  const STASH_FIELDS = ['e', 'isNew', 'fromPlan', 'notes', 'screen', 'sched', 'outDate', 'hhmm', 'role', 'codeTouched', 'typeTouched', 'fnTouched', 'apTouched', 'lastReg', 'career'];
+  const STASH_FIELDS = ['e', 'isNew', 'fromPlan', 'notes', 'screen', 'sched', 'outDate', 'hhmm', 'role', 'codeTouched', 'typeTouched', 'fnTouched', 'apTouched', 'dutyPat', 'dutyTouched', 'dutyManual', 'lastReg', 'career'];
   function readStash() { try { const v = JSON.parse(localStorage.getItem(STASH_KEY) || 'null'); return v && v.d && v.d.e ? v : null; } catch (err) { return null; } }
   function writeStash() {
     if (!D || !D.dirty) return;
@@ -1491,6 +1528,9 @@
       </div>
       <div class="sec"><h3>Duty ${D.career ? `<span class="help">— 경력 단계 "${esc(D.career.title || L.FUNCTIONS[D.career.fn].label)}" 기준</span>` : ''}</h3><div class="grid">
         <div class="field"><label>Duty (이 비행에서 나의 역할)</label><select id="fnSel">${Object.entries(L.FUNCTIONS).map(([k, v]) => `<option value="${k}"${L.fnOf(e) === k ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>
+        <div class="field"><label for="dpSel">근무 패턴</label><select id="dpSel">${DUTY_PATTERNS.map(([v, t]) => `<option value="${v}"${(D.dutyPat || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="field"><label for="dcSel">Duty Code (정비기록부 · 회사 Log)</label><select id="dcSel"></select></div>
+        <p class="help dc-help">FCRM 6.3: 2 Sets는 코드 앞에 2 (2C · 2D · 2F), 3 Pilots는 앞에 3 (3C · 3D · 3F), 같은 편에 기장 2명이면 PIC C · Relief Captain D. "자동"은 위 역할·교관·심사 체크와 근무 패턴으로 정해집니다.</p>
         <div class="field" id="picNameBox"><label>기장 이름 (ICAO 8번 칸)</label><input data-f="picName" value="${esc(e.picName)}" placeholder="HONG GILDONG" autocomplete="off" list="crewNames"></div>
         <div class="field"><label>함께 탄 조종사 (여럿이면 쉼표)</label><input data-f="copilotName" value="${esc(e.copilotName)}" placeholder="KIM CHULSOO" autocomplete="off" list="crewNames"></div>
         <datalist id="crewNames">${L.crewIndex(S.entries).slice(0, 200).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
@@ -1760,6 +1800,16 @@
       recalcDraft(); refreshComputed();
     });
     body.querySelectorAll('[data-chk]').forEach(el => el.addEventListener('change', () => { e[el.dataset.chk] = el.checked; recalcDraft(); refreshComputed(); }));
+    if ($('dpSel')) $('dpSel').addEventListener('change', ev => {
+      D.dutyPat = ev.target.value; e.dutyPattern = D.dutyPat; D.dutyTouched = true;
+      if (D.dutyManual) { const [, b] = splitDutyCode(e.dutyCode); e.dutyCode = withPattern(b, D.dutyPat); } // 직접 고른 코드도 패턴만 바꿔 줌
+      refreshComputed();
+    });
+    if ($('dcSel')) $('dcSel').addEventListener('change', ev => {
+      D.dutyTouched = true; D.dutyManual = !!ev.target.value;
+      e.dutyCode = ev.target.value || autoDutyCode(e, D.dutyPat);
+      refreshComputed();
+    });
     const od = $('outDate');
     if (od) od.addEventListener('change', () => {
       D.outDate = od.value; recalcDraft();
@@ -1814,7 +1864,23 @@
     if (ph) ph.addEventListener('click', () => { $('photoBig').src = D.photoUrl; $('photoDlg').showModal(); });
   }
 
+  /** Duty Code 칸: 자동이면 역할·패턴이 바뀔 때마다 다시 정함 (회사 로그에서 온 기록은 손대기 전까지 회사 코드 그대로) */
+  function refreshDuty() {
+    const e = D.e, sel = $('dcSel');
+    if (!sel || e.isSimulator) return;
+    const auto = autoDutyCode(e, D.dutyPat);
+    const keep = e.source === 'companylog' && !D.dutyTouched && !D.fnTouched;
+    if (!keep && !D.dutyManual) e.dutyCode = auto;
+    const cur = keDuty(e);
+    const opts = D.dutyPat === 'S' ? ['SC', 'SD', 'SF'] : DUTY_BASES.map(b => withPattern(b, D.dutyPat));
+    if (cur && !opts.includes(cur)) opts.unshift(cur);
+    const manual = D.dutyManual || keep;
+    sel.innerHTML = `<option value=""${manual ? '' : ' selected'}>자동 · ${esc(auto || '—')}</option>` +
+      opts.map(c => { const info = CL.DUTY_CODES && CL.DUTY_CODES[splitDutyCode(c)[1]]; return `<option value="${esc(c)}"${manual && c === cur ? ' selected' : ''}>${esc(c)}${info ? ' — ' + esc(info.label.split(' — ')[0]) : ''}</option>`; }).join('');
+  }
+
   function refreshComputed() {
+    refreshDuty();
     refreshMlog();
     if ($('alBox')) { const ld = D.e.landings > 0; $('alBox').hidden = !ld; if (!ld && D.e.autoland) { D.e.autoland = false; $('alBox').querySelector('input').checked = false; } }
     const e = D.e;

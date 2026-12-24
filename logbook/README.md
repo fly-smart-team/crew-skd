@@ -251,3 +251,9 @@ npm test        # 저장소 루트에서
 - 직접 넣는 칸: TYPE(S/N/P/AW)과 이상 운항(B/C/D/R, 예 "S, D"), FUEL TTL IN TANK · REMAIN, ACTUAL PAY-LOAD (LBS), AUTOLAND RWY · S/U, DEFECT(영문 대문자), Crew defer 문구 넣기, 기입 완료 체크.
 - 결함을 적은 기록은 목록에 **결함** 표시.
 - **작성 요령 (FCRM 6.3)**: 운항승무원 기록 사항 ①~⑪, Log 절취·제출, 인수 때 볼 정비사 칸을 요약 (회사 매뉴얼 원문이 우선). 저장소가 공개라 원문 전체는 넣지 않음.
+
+## 근무 패턴 · Duty Code (v1.19)
+
+입력 화면 Duty 칸의 **근무 패턴**(2 Pilots · 2 Sets · 3 Pilots · 시험비행)과 역할로 FCRM 6.3 Duty Code를 자동으로 정함:
+기장 C (교관 L · 심사 K), 부기장 F, 감독받는 기장 R, 교육 T, 순항 교대 기장 D(Relief Captain) · 부기장 F, 옵저버 O → 2 Sets는 앞에 2, 3 Pilots는 앞에 3, 시험비행은 SC · SD · SF.
+**Duty Code** 칸에서 직접 고를 수도 있음(예 3E 항로기장). 정비기록부 DUTY · 회사 Flight Log Report · 목록 표시(예 "CAP 3C")에 쓰임. 저장은 `dutyCode` (앱 내부 역할 글자 `duty`와 분리).
