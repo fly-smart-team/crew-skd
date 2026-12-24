@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.17'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.18'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -213,7 +213,7 @@
     const badges = e.planned ? [
       '<span class="badge plan">예정</span>',
       e.roleSure === false ? '<span class="badge warn">역할 확인</span>' : ''
-    ].join('') : (e.hasPhoto ? '<span class="badge" title="스캔 사진 있음"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="사진 있음" role="img"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>' : '');
+    ].join('') : (e.mlog && e.mlog.defects ? '<span class="badge warn" title="정비기록부 결함 기록">결함</span>' : '') + (e.hasPhoto ? '<span class="badge" title="스캔 사진 있음"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="사진 있음" role="img"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>' : '');
     const cnt = n => (n > 1 ? '×' + n : '');
     const marks = e.planned ? '' : [e.takeoffs > 0 ? 'T/O' + (e.nightTakeoffs ? '☾' : '') + cnt(e.takeoffs) : '', e.landings > 0 ? 'L/D' + (e.nightLandings ? '☾' : '') + cnt(e.landings) : '',
       e.night ? '☾' + L.hmm(e.night) : ''].filter(Boolean).join(' ');
@@ -1019,6 +1019,13 @@
     $('prInfo').textContent = `회사 Flight Log · ${rows.length}편 · ${N}쪽 · A4 세로, 회사 AFLIS 출력과 같은 모양 · R/O·R/I는 UTC · 페이지당 줄 수는 쓰지 않음(쪽에 맞춰 자동)`;
   }
 
+  /** 회사 Duty Code (FCRM 6.3 비행기록 DUTY 칸·Flight Log Report Duty Code) */
+  function keDuty(e) {
+    if (e.duty) return e.duty;
+    const f = L.fnOf(e);
+    return f === 'PIC' ? (L.instructingOf(e) ? 'L' : 'C') : f === 'SIC' ? 'F' : f === 'PICUS' ? 'R' : f === 'RELIEF' ? 'D' : f === 'DUAL' ? 'T' : f === 'OBS' ? 'O' : '';
+  }
+
   /** 대한항공 Flight Log Report에 들어갈 줄과 머리말 (화면 미리보기와 PDF가 같이 씀) */
   function keReportData(opts) {
     const st = S.settings, pf = st.profile || {}, kh = st.keHeader || {}, today = todayIn(st.tz);
@@ -1032,11 +1039,7 @@
       const f = String(e.flightNumber || '').toUpperCase(), m = /^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$/.exec(f);
       return m ? (m[1] === 'OZ' ? `KE${m[2]}Z` : f) : f; // 아시아나 편은 회사 표기대로 KE…Z
     };
-    const dutyOf = e => {
-      if (e.duty) return e.duty;
-      const f = L.fnOf(e);
-      return f === 'PIC' ? (L.instructingOf(e) ? 'L' : 'C') : f === 'SIC' ? 'F' : f === 'PICUS' ? 'R' : f === 'RELIEF' ? 'D' : f === 'DUAL' ? 'T' : f === 'OBS' ? 'O' : '';
-    };
+    const dutyOf = keDuty;
     const acOf = e => e.acCode || (st.acCodes || {})[e.registration] || e.aircraftType || '';
     const yn = b => (b ? 'Y' : 'N');
     const rows = S.entries.filter(e => !e.deleted && !e.planned && !e.isSimulator && (!opts.from || e.logDate >= opts.from) && (!opts.through || e.logDate <= opts.through))
@@ -1509,6 +1512,7 @@
         <div class="field"><label>IRR</label><input data-f="irregular" value="${esc(e.irregular)}" autocapitalize="characters" autocomplete="off"></div>
       </div><textarea data-f="remarks" rows="2" style="margin-top:8px" placeholder="비고">${esc(e.remarks)}</textarea></div>
       </details>
+      ${mlogSection(e)}
       <div class="actions">
         <button type="button" class="btn" id="saveTemp">임시저장 (나중에 이어서)</button>
         ${D.fromPlan || D.isNew ? '<button type="button" class="btn" id="savePlan">예정으로 저장 (비행 전)</button>' : ''}
@@ -1530,6 +1534,148 @@
         <div class="field"><label>체공</label><label style="display:inline-flex;gap:6px;align-items:center;min-height:42px"><input type="checkbox" data-chk="holding" ${e.holding ? 'checked' : ''} style="width:auto;min-height:0"> 체공 함</label></div></div></div>
       <div class="sec"><h3>비고</h3><textarea data-f="remarks" rows="2">${esc(e.remarks)}</textarea></div>
       ${D.isNew ? '' : '<div class="actions"><button class="btn danger" id="edDelete">이 기록 삭제</button></div>'}`;
+  }
+
+  /* ===================== 정비기록부 (Flight and Maintenance Log, FCRM 6.3) ===================== */
+
+  const MON3 = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  /** FCRM 6.3: 운항 일자 UTC, 일월년 "24DEC26" */
+  const ddmmmyy = ms => { const t = new Date(ms); return `${pad2(t.getUTCDate())}${MON3[t.getUTCMonth()]}${String(t.getUTCFullYear()).slice(2)}`; };
+  const ML_TYPES = [['S', '정기 (Scheduled)'], ['N', '부정기 (Non-scheduled)'], ['P', '자가용 (Private)'], ['AW', '항공기사용사업 (Aerial work)']];
+  const ML_EVENTS = [['B', 'ABORT TAKEOFF'], ['C', 'AIR TURN BACK'], ['D', 'DIVERT'], ['R', 'Return to Ramp']];
+  const CREW_DEFER = 'CONTINUE TO OPERATE AFTER COMPLETION OF CREW DEFER PROCEDURE ACCORDING TO MEL XX-XX-XX';
+  const mlTypeText = m => [m.type || 'S'].concat(ML_EVENTS.map(x => x[0]).filter(c => (m.events || []).includes(c))).join(', ');
+
+  /** 정비기록부에 옮겨 적을 값 (앱 기록에서 자동) */
+  function mlogRows(e) {
+    const st = S.settings, pf = st.profile || {}, kh = st.keHeader || {}, m = e.mlog || {};
+    const iata = c => airports.display(c) || '—';
+    const z = ms => (ms == null ? '—' : L.zulu(ms) + 'Z');
+    return [
+      ['A/C NO.', e.registration || '—'],
+      ['DATE (UTC)', e.out != null ? ddmmmyy(e.out) : '—'],
+      ['CREW NAME', (pf.nameEn || kh.name || pf.name || '—').toUpperCase()],
+      ['EMP NO.', pf.empNoKe || kh.empNo || pf.empNo || '—'],
+      ['DUTY', keDuty(e) || '—'],
+      ['FLT NO.', e.flightNumber || '—'],
+      ['ROUTE', `${iata(e.origin)} – ${iata(e.destination)}`],
+      ['TYPE', mlTypeText(m)],
+      ['BLOCK TIME', e.out != null && e.in != null ? `${z(e.out)} – ${z(e.in)} · ${L.hmm(e.block)}` : '—'],
+      ['NIGHT TIME', L.hmm(e.night || 0)],
+      ['INST TIME', L.hmm(e.instrument || 0)],
+      ['AUTOLAND', e.autoland ? `${m.alRwy || 'RWY ?'} · ${m.alSU || 'S'}` : '—']
+    ];
+  }
+
+  function mlogSection(e) {
+    if (e.isSimulator) return '';
+    const m = e.mlog || {};
+    const open = !!(m.defects || m.fuelTank || m.payload);
+    const state = [m.written ? '기입 완료' : '', m.defects ? '결함 있음' : '', m.events && m.events.length ? mlTypeText(m) : ''].filter(Boolean).join(' · ');
+    const num = (k, label) => `<div class="field"><label>${label}</label><input data-ml="${k}" class="mono" inputmode="numeric" value="${esc(m[k] != null ? m[k] : '')}" placeholder="LBS"></div>`;
+    return `<details class="edmore mlog"${open ? ' open' : ''}><summary><span><b>정비기록부 (Flight &amp; Maintenance Log)</b><small>${esc(state || 'FCRM 6.3 운항승무원 기록 사항')}</small></span></summary>
+      <div class="sec"><h3>옮겨 적을 값 <button type="button" class="btn sm" id="mlRef">작성 요령 (FCRM 6.3)</button></h3>
+        <table class="ml-sum" id="mlSum"></table>
+        <p class="help" style="margin-bottom:0">CREW NAME·EMP NO.는 설정 › 조종사 정보의 영문 이름·사번, DUTY는 이 비행의 역할에서 나옵니다. 국내선은 한 장에 4 Leg까지, UTC 날짜가 바뀌면 새 장 · 국제선은 1 Leg 1장.</p>
+      </div>
+      <div class="sec"><h3>운항 형태 · 연료 · 탑재량</h3><div class="grid">
+        <div class="field"><label>TYPE</label><select data-ml="type">${ML_TYPES.map(([c, t]) => `<option value="${c}"${(m.type || 'S') === c ? ' selected' : ''}>${c} — ${t}</option>`).join('')}</select></div>
+        <div class="field"><label>이상 운항 (있으면)</label><div class="ml-ev">${ML_EVENTS.map(([c, t]) => `<label><input type="checkbox" data-mlev="${c}" ${(m.events || []).includes(c) ? 'checked' : ''}> ${c} ${t}</label>`).join('')}</div></div>
+        ${num('fuelTank', 'FUEL TTL IN TANK (시동 직전)')}
+        ${num('fuelRemain', 'FUEL REMAIN (Ramp In 후 FOB)')}
+        ${num('payload', 'ACTUAL PAY-LOAD')}
+      </div>
+      <div class="grid" id="mlAl"${e.autoland ? '' : ' hidden'}>
+        <div class="field"><label>AUTOLAND RWY</label><input data-ml="alRwy" value="${esc(m.alRwy || '')}" placeholder="15L" autocapitalize="characters" autocomplete="off" maxlength="4"></div>
+        <div class="field"><label>AUTOLAND S/U</label><select data-ml="alSU"><option value="S"${m.alSU !== 'U' ? ' selected' : ''}>S — Satisfactory</option><option value="U"${m.alSU === 'U' ? ' selected' : ''}>U — Unsatisfactory (결함 칸에 기록)</option></select></div>
+      </div></div>
+      <div class="sec"><h3>DEFECT and WORK ORDER</h3>
+        <textarea data-ml="defects" rows="3" class="ml-def" placeholder="결함·의심 사항을 영문 대문자로 구체적으로 (객실 결함은 객실일지)">${esc(m.defects || '')}</textarea>
+        <div class="actions" style="margin:8px 0 0"><button type="button" class="btn sm" id="mlDefer">Crew defer 문구 넣기</button></div>
+        <p class="help" id="mlDefHelp" style="margin-bottom:0">항목마다 한 줄 (ITEM 1, 2…). ATA CODE는 정비사가 적고, PIC가 직접 적으면 ENTERED BY는 비웁니다. Autoland가 U면 시설 등급(CAT I/II/III)을 함께 적습니다.</p>
+        <label class="al-chk"><input type="checkbox" data-mlchk="written" ${m.written ? 'checked' : ''}> 정비기록부에 기입 완료</label>
+      </div>
+    </details>`;
+  }
+
+  function refreshMlog() {
+    const t = $('mlSum');
+    if (!t) return;
+    t.innerHTML = mlogRows(D.e).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
+    if ($('mlAl')) $('mlAl').hidden = !D.e.autoland;
+  }
+
+  function bindMlog() {
+    const body = $('edBody'), e = D.e;
+    const ml = () => (e.mlog = e.mlog || {});
+    body.querySelectorAll('[data-ml]').forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const k = el.dataset.ml;
+      if (['fuelTank', 'fuelRemain', 'payload'].includes(k)) { el.value = el.value.replace(/[^\d,]/g, ''); const n = parseInt(el.value.replace(/,/g, ''), 10); ml()[k] = isNaN(n) ? null : n; }
+      else if (k === 'alRwy') { el.value = el.value.toUpperCase().replace(/\s/g, ''); ml()[k] = el.value; }
+      else ml()[k] = el.value;
+      refreshMlog();
+    }));
+    const def = body.querySelector('[data-ml="defects"]');
+    if (def) def.addEventListener('blur', () => { def.value = def.value.toUpperCase(); ml().defects = def.value; });
+    body.querySelectorAll('[data-mlev]').forEach(el => el.addEventListener('change', () => {
+      const s = new Set(ml().events || []); el.checked ? s.add(el.dataset.mlev) : s.delete(el.dataset.mlev);
+      ml().events = ML_EVENTS.map(x => x[0]).filter(c => s.has(c)); refreshMlog();
+    }));
+    body.querySelectorAll('[data-mlchk]').forEach(el => el.addEventListener('change', () => { ml()[el.dataset.mlchk] = el.checked; }));
+    if ($('mlDefer')) $('mlDefer').addEventListener('click', () => {
+      def.value = (def.value.trim() ? def.value.trim() + '\n' : '') + CREW_DEFER; ml().defects = def.value;
+      def.focus(); const i = def.value.lastIndexOf('XX-XX-XX'); def.setSelectionRange(i, i + 8);
+      def.dispatchEvent(new Event('change', { bubbles: true }));
+      toast('MEL 번호(XX-XX-XX)를 고쳐 넣으세요. 정비지원이 없는 공항으로 Divert했고 MEL Crew defer 항목일 때만 씁니다.', 6000);
+    });
+    if ($('mlRef')) $('mlRef').addEventListener('click', openMlogRef);
+  }
+
+  /** 작성 요령 (FCRM 6.3 요약 — 원문이 우선) */
+  function openMlogRef() {
+    const codes = Object.entries(CL.DUTY_CODES || {}).filter(([c]) => /^[A-Z]{1,2}$/.test(c)).map(([c, v]) => `<tr><th>${esc(c)}</th><td>${esc(v.label)}</td></tr>`).join('');
+    $('mlBody').innerHTML = `
+      <p class="help">FCRM 제6장 6.3 Flight and Maintenance Log의 <b>운항승무원 기록 사항</b>을 앱에서 보기 쉽게 요약했습니다. 회사 매뉴얼 원문이 항상 우선합니다. (요약 기준: REV.02 2026.02.25)</p>
+      <div class="sec"><h3>① A/C NO. · ② DATE</h3><ul class="list-plain ml-ref">
+        <li>A/C NO.: 항공기 등록번호.</li>
+        <li>DATE: 운항 일자 <b>UTC</b>, 일·월·년 순 — 일·년은 숫자, 월은 영문 3글자 (예: <span class="mono">01APR05</span>).</li>
+        <li>①②는 그 장을 처음 쓰는 운항승무원 또는 정비사가 적습니다.</li>
+        <li>국내선은 한 장에 4 Leg까지. 그보다 많거나 UTC 날짜가 바뀌면 다음 장에 ①②부터 다시. 국제선은 1 Leg에 1장. DEFECT 칸이 넘칠 때도 다음 장.</li></ul></div>
+      <div class="sec"><h3>③ 비행기록</h3><ul class="list-plain ml-ref">
+        <li>CREW NAME: 영문 대문자 정자. EMP NO.: 사번. DUTY: 비행 Leg 칸에 비행근무 Code.</li>
+        <li>2 Sets 임무는 앞에 2 (2C, 2D, 2F…), 3 Pilots 임무는 앞에 3 (3C, 3D, 3E…).</li>
+        <li>같은 편에 기장 2명: PIC는 C, Relief Captain은 D. 시험비행: 좌측석 기장 SC, 우측석 기장 SD, 부기장 SF. Safety Flight Crew는 C 또는 F.</li></ul>
+        <details class="fold-in"><summary>Duty Code 목록</summary><table class="ml-sum">${codes}</table></details></div>
+      <div class="sec"><h3>④ 운항기록</h3><ul class="list-plain ml-ref">
+        <li>FLT NO.: 편명. ROUTE: FROM·TO를 IATA 3 letter로.</li>
+        <li>TYPE: P 자가용 · AW 항공기사용사업 · S 정기 · N 부정기 · B Abort Takeoff · C Air Turn Back · D Divert · R Return to Ramp. 조합해서 적음 (정기편이 Divert하면 <span class="mono">S, D</span>).</li>
+        <li>BLOCK TIME: 이륙하려고 처음 움직인 시각부터 비행 후 정지한 시각까지, UTC. ACARS 장착기는 ACARS가 자동 보고한 시각 기준.</li>
+        <li>NIGHT TIME: 저녁 시민박명이 끝난 때부터 아침 시민박명이 시작될 때까지.</li>
+        <li>INST TIME: 외부 참조점 없이 계기만 보고 비행한 시간 (Autopilot engage 상태 포함).</li></ul></div>
+      <div class="sec"><h3>⑤ 연료 · ⑥ 탑재량 · ⑦ CREW</h3><ul class="list-plain ml-ref">
+        <li>TTL IN TANK: 출발 시동 직전 전체 탱크 총 연료량 (LBS).</li>
+        <li>REMAIN: Ramp In 후 ACARS FLIGHT LOG report에 넣은 FOB. 값이 없거나 오류면 계기 잔류량을 FOB로 report하고 그 값을 적음.</li>
+        <li>ACTUAL PAY-LOAD: 그 편 유상 탑재량 (LBS).</li>
+        <li>CREW: T/O·L/D를 한 조종사 이름이 적힌 줄 번호 (1~9).</li></ul></div>
+      <div class="sec"><h3>⑧ AUTOLAND · ⑨ TRAIN</h3><ul class="list-plain ml-ref">
+        <li>Autoland를 했을 때 RWY(예: 15L)와 S(만족)/U(불만족).</li>
+        <li>U이면 결함을 DEFECT 칸에 적고 시설 등급(CAT I/II/III)도 함께.</li>
+        <li>만족 기준: FCOM의 Autoland touchdown 범위 안, Center line에서 27 ft 이내, Rollout 기능이 있으면 Rollout도 만족.</li>
+        <li>TRAIN — DT: T/O·L/D를 한 피훈련 조종사의 줄 번호. T/L: Touch down 횟수 (Touch &amp; Go 포함).</li></ul></div>
+      <div class="sec"><h3>⑩ DEFECT and WORK ORDER</h3><ul class="list-plain ml-ref">
+        <li>기체의 비정상 작동·결함·의심 사항. 객실 결함은 객실승무원이 객실일지에.</li>
+        <li>ITEM: 숫자 순. LEG: 발견된 편. ATA CODE: 정비사가 적음. DEFECT: 영문 대문자로 구체적으로. ENTERED BY: PIC가 직접 적으면 비움.</li>
+        <li>정비지원이 없는 공항으로 Divert했고 결함이 MEL상 Crew defer 가능하면: 결함 내역과 <span class="mono">${esc(CREW_DEFER)}</span>을 적고 비행 → 목적지에서 정비사가 수정 또는 Defer. Crew defer 항목이 아니면 PIC가 조치할 수 없음.</li></ul></div>
+      <div class="sec"><h3>⑪ PILOT IN COMMAND</h3><ul class="list-plain ml-ref">
+        <li>항공기 인수 서명: 감항성·연료·Servicing 이상 없음을 확인하고 이름을 정자로 (한글 또는 영문).</li>
+        <li>출발 PIC는 비행 전 항공기 상태와 정비일지를 검토한 뒤 <b>이전 Leg 페이지</b>의 PILOT IN COMMAND 칸에 서명. Green Copy는 정비사(없으면 지점)가 절취해 1개월 보관.</li></ul></div>
+      <div class="sec"><h3>Log 절취·제출 (6.3.1.3)</h3><ul class="list-plain ml-ref">
+        <li>모기지 도착 후 다 쓴 Log의 <b>White Copy</b>를 절취해 운항본부에 제출 (3년 보관). White Copy의 PIC 서명은 꼭 필요하지 않음.</li></ul></div>
+      <div class="sec"><h3>정비사 기록 칸 (6.3.1.2) — 인수 때 볼 곳</h3><ul class="list-plain ml-ref">
+        <li>AIRWORTHINESS RELEASED: CHECK(PR/PO 또는 TR), EDTO(EDTO / Non-EDTO / N/A), AUTOLAND(NORMAL / DOWN-GRADE), RVSM(YES / NO), 점검 일시(UTC)·Station·정비사 서명·License No.</li>
+        <li>FUEL SERVICE의 TTL TANK는 보통 PIC가 인수할 때의 총 연료량과 같아야 함.</li>
+        <li>ACTION TAKEN: 결함 조치 내용, Defer No.·CAT, 작업 Station·일자(UTC)·서명.</li></ul></div>`;
+    $('mlDlg').showModal();
   }
 
   /** "OZ731" → ['OZ', '731'], "731" → ['', '731'] */
@@ -1604,6 +1750,7 @@
     if ($('apCount')) $('apCount').addEventListener('change', ev => { e.approaches = +ev.target.value; D.apTouched = true; });
     if ($('apType')) $('apType').addEventListener('change', ev => { e.approachType = ev.target.value; D.apTouched = true; });
     if ($('saveTemp')) $('saveTemp').addEventListener('click', stashTemp);
+    bindMlog();
     if ($('savePlan')) $('savePlan').addEventListener('click', () => savePlanned().catch(err => toast('저장 실패: ' + err.message, 6000)));
     const fnSel = $('fnSel');
     if (fnSel) fnSel.addEventListener('change', () => {
@@ -1668,6 +1815,7 @@
   }
 
   function refreshComputed() {
+    refreshMlog();
     if ($('alBox')) { const ld = D.e.landings > 0; $('alBox').hidden = !ld; if (!ld && D.e.autoland) { D.e.autoland = false; $('alBox').querySelector('input').checked = false; } }
     const e = D.e;
     if (!e.isSimulator) {
@@ -1784,6 +1932,7 @@
   }
   $('edSave').addEventListener('click', () => saveDraft().catch(err => toast('저장 실패: ' + err.message, 6000)));
   $('photoClose').addEventListener('click', () => $('photoDlg').close());
+  $('mlClose').addEventListener('click', () => $('mlDlg').close());
   // + 메뉴: 하나 고르면 닫고, 바깥을 누르면 닫음
   const addMenu = $('addMenu');
   addMenu.querySelectorAll('.mi').forEach(el => el.addEventListener('click', () => setTimeout(() => { addMenu.open = false; }, 0)));

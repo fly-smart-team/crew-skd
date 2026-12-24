@@ -286,6 +286,14 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 .co-page{min-width:0}
 /* 대한항공 Flight Log Report — 회사 PDF(Flight Voyage Record Detail, 1200×750pt)에서 잰 값 그대로:
    표 왼쪽 19.8pt · 첫 쪽 위 29.7pt(다음 쪽 19.8pt) · 제목줄 30.6pt · 머리줄 29.7pt · 줄 24pt · 글자 10pt(제목 15pt 굵게) · 왼쪽 안쪽 여백 8pt */
+.ml-sum{width:100%;border-collapse:collapse;font-size:.92rem;margin:4px 0 8px}
+.ml-sum th{text-align:left;font-weight:600;color:var(--mute);white-space:nowrap;padding:5px 10px 5px 0;width:1%;vertical-align:top}
+.ml-sum td{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;padding:5px 0;border-bottom:1px solid var(--line)}
+.ml-sum th{border-bottom:1px solid var(--line)}
+.ml-ev{display:flex;flex-wrap:wrap;gap:6px 14px}.ml-ev label{display:inline-flex;gap:6px;align-items:center;font-size:.92rem}
+.ml-ev input{width:auto;min-height:0}
+.ml-def{text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.ml-ref li{margin:0 0 6px;line-height:1.5}
 .al-chk{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:.95rem;min-height:42px}
 .al-chk[hidden]{display:none}
 .al-chk input{width:22px;height:22px;min-height:0;margin:0}
@@ -433,6 +441,11 @@ table.co td.co-empty{color:var(--mute);text-align:center}
 <dialog id="photoDlg" aria-label="스캔 사진">
   <div class="ed-head"><span></span><b>스캔 사진</b><button class="btn sm" id="photoClose">닫기</button></div>
   <div style="overflow:auto;padding:10px"><img id="photoBig" alt="OOOI 화면 사진" style="width:100%;height:auto"></div>
+</dialog>
+
+<dialog id="mlDlg" aria-labelledby="mlTitle">
+  <div class="ed-head"><span></span><b id="mlTitle">정비기록부 작성 요령</b><button class="btn sm" id="mlClose">닫기</button></div>
+  <div class="ed-body" id="mlBody"></div>
 </dialog>
 
 <input type="file" id="importFile" accept="application/json,.json" hidden>

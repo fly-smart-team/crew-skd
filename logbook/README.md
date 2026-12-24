@@ -243,3 +243,11 @@ npm test        # 저장소 루트에서
 
 - **임시저장**: 비행 입력 화면에서 고친 내용은 이 기기에 계속 임시저장됩니다. 실수로 닫거나 앱이 꺼져도 사라지지 않습니다. 입력 화면 아래 **임시저장 (나중에 이어서)** 버튼을 누르거나, 취소할 때 "임시저장하고 닫기"를 고르세요. 로그북 탭 맨 위 **이어서 쓰기**로 계속하고, **버리기**로 지웁니다. 저장하거나 삭제하면 임시저장은 자동으로 지워집니다. 사진 원본은 크기 때문에 임시저장하지 않습니다.
 - **오토랜딩 (A/L)**: 입력 화면의 T/O · L/D 칸 아래에 있습니다. 착륙한 역할(PF · 착륙만)을 고르면 나타나고, 회사 Flight Log Report의 A/L 칸에 Y/N으로 찍힙니다.
+
+## 정비기록부 (Flight and Maintenance Log, FCRM 6.3) — v1.18
+
+비행 입력 화면 아래 **정비기록부** 칸:
+- **옮겨 적을 값**: A/C NO. · DATE(UTC, 예 24DEC26) · CREW NAME · EMP NO. · DUTY · FLT NO. · ROUTE(IATA) · TYPE · BLOCK TIME(OUT–IN UTC) · NIGHT · INST · AUTOLAND를 기록에서 자동으로 보여 줌.
+- 직접 넣는 칸: TYPE(S/N/P/AW)과 이상 운항(B/C/D/R, 예 "S, D"), FUEL TTL IN TANK · REMAIN, ACTUAL PAY-LOAD (LBS), AUTOLAND RWY · S/U, DEFECT(영문 대문자), Crew defer 문구 넣기, 기입 완료 체크.
+- 결함을 적은 기록은 목록에 **결함** 표시.
+- **작성 요령 (FCRM 6.3)**: 운항승무원 기록 사항 ①~⑪, Log 절취·제출, 인수 때 볼 정비사 칸을 요약 (회사 매뉴얼 원문이 우선). 저장소가 공개라 원문 전체는 넣지 않음.

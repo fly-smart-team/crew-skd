@@ -557,5 +557,5 @@
     return out;
   }
 
-  return { clockCands, splitDurations, parseRow, parseCompanyLog, parsePdfLog, isKeReport, parseKeReport, linesFromPdfItems, dutyFn, dutyInfo, resolveDuty, rowToEntry, carryFromSummary };
+  return { DUTY_CODES, clockCands, splitDurations, parseRow, parseCompanyLog, parsePdfLog, isKeReport, parseKeReport, linesFromPdfItems, dutyFn, dutyInfo, resolveDuty, rowToEntry, carryFromSummary };
 });
