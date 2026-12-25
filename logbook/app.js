@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad2 = n => (n < 10 ? '0' : '') + n;
   const DAY = L.DAY, MIN = L.MIN;
-  window.LOGBOOK_VERSION = '1.22'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
+  window.LOGBOOK_VERSION = '1.23'; // sw.js의 VERSION과 같이 올리기 (1.0 → 1.1 …)
 
   const DEFAULT_SETTINGS = {
     tz: 'Asia/Seoul', schedTz: 'Asia/Seoul', night: 'civil', instrumentRule: 'flight2', ifrRule: 'block', defaultType: 'A321', defaultDuty: 'C',
@@ -1909,8 +1909,9 @@
         <div class="ml-ko">
           <label for="mlKo">한글로 쓰고 영어로 바꾸기</label>
           <textarea id="mlKo" rows="2" placeholder="예) 상승 중 2번 팩 고장 경고등 들어옴">${esc(m.defectsKo || '')}</textarea>
-          <div class="actions" style="margin:6px 0 0"><button type="button" class="btn sm pri" id="mlTr">영어로 바꿔 넣기</button><button type="button" class="btn sm" id="mlGoogle">Google 번역에서 열기</button></div>
-          <p class="help" id="mlTrNote" style="margin:4px 0 0">정비 용어집(ENG · INOP · LH/RH · NO.1 …)으로 먼저 바꾸고, 모르는 말이 남으면 기기에 번역 기능이 있을 때 그것을 씁니다. 바뀐 문장은 위 결함 칸에 한 줄로 더해지니 확인해서 고치세요.</p>
+          <div class="actions" style="margin:6px 0 0"><button type="button" class="btn sm pri" id="mlTr">영어로 바꾸기</button><button type="button" class="btn sm" id="mlGoogle">Google 번역에서 열기</button></div>
+          <div class="ml-cands" id="mlCands" hidden></div>
+          <p class="help" id="mlTrNote" style="margin:4px 0 0">정비 용어집(ENG · INOP · LH/RH · NO.1 …)과 기기 안 번역 모델, 두 결과를 보여 줍니다. 맞는 것을 골라 넣으세요. 번역 모델은 처음 한 번 약 24MB를 내려받고, 그 뒤로는 인터넷 없이 됩니다.</p>
         </div>
         <div class="actions" style="margin:8px 0 0"><button type="button" class="btn sm" id="mlDefer">Crew defer 문구 넣기</button></div>
         <p class="help" id="mlDefHelp" style="margin-bottom:0">항목마다 한 줄 (ITEM 1, 2…). ATA CODE는 정비사가 적고, PIC가 직접 적으면 ENTERED BY는 비웁니다. Autoland가 U면 시설 등급(CAT I/II/III)을 함께 적습니다.</p>
@@ -1958,40 +1959,81 @@
       // 사용자가 누를 때만 Google로 보냄. 번역 결과를 복사해 결함 칸에 붙여 넣기
       window.open('https://translate.google.com/?sl=ko&tl=en&op=translate&text=' + encodeURIComponent(t), '_blank', 'noopener');
     });
+    const cands = $('mlCands');
+    const putLine = text => {
+      def.value = (def.value.trim() ? def.value.trim() + '\n' : '') + text;
+      ml().defects = def.value;
+      def.dispatchEvent(new Event('input', { bubbles: true }));
+      refreshMlog(); stashSoon();
+      toast('결함 칸에 넣었습니다. 읽어 보고 고치세요.');
+    };
+    const card = (k, title, body, ok, extra) => `<div class="ml-cand" data-k="${k}"><b>${title}</b><p class="mono ml-cand-t">${body}</p>${extra || ''}${ok ? `<button type="button" class="btn sm pri" data-put="${k}">이 문장 넣기</button>` : ''}</div>`;
+    if (cands) cands.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-put]');
+      if (b) { putLine(cands.querySelector(`[data-k="${b.dataset.put}"] .ml-cand-t`).textContent.trim()); return; }
+      if (ev.target.closest('[data-mtget]')) { localStorage.setItem(MT_OK, '1'); $('mlTr').click(); }
+    });
     if ($('mlTr')) $('mlTr').addEventListener('click', async () => {
       const t = (ko.value || '').trim(), note = $('mlTrNote');
       if (!t) { toast('한글 결함 내용을 먼저 쓰세요.'); ko.focus(); return; }
+      ml().defectsKo = t;
       const r = DF.translate(t);
-      let out = r.text, how = '정비 용어집으로 바꿨습니다.';
-      if (!r.complete) {
-        note.textContent = '번역 중…';
-        const dev = await deviceTranslate(r.text); // 용어집으로 바꾼 영어 약어는 그대로 두고 남은 한글만 기기 번역
-        if (dev) { out = dev.toUpperCase(); how = `용어집에 없던 말(${r.rest.join(', ')})은 기기 번역으로 바꿨습니다. 약어로 다듬어 주세요.`; }
-        else how = `바꾸지 못한 말: ${r.rest.join(', ')} — 결함 칸에서 직접 고치거나 "Google 번역에서 열기"를 쓰세요.`;
+      const gl = card(0, '정비 용어집', esc(r.text), true, r.complete ? '' : `<p class="help warn-text" style="margin:0 0 6px">바꾸지 못한 말: ${esc(r.rest.join(', '))} — 넣은 뒤 고치세요</p>`);
+      const show = mt => { cands.innerHTML = gl + mt; cands.hidden = false; };
+      show(card(1, '번역 모델 (기기 안 · 인터넷 없이)', '…', false));
+      note.textContent = '두 결과 중 맞는 것을 골라 넣고, 결함 칸에서 고치세요. 번역 모델은 낱말을 빼먹거나 항공 용어를 틀릴 수 있습니다.';
+      // 번역 모델: 처음 한 번 약 24MB 내려받기 (허락받은 뒤에만)
+      if (!(await mtCached()) && localStorage.getItem(MT_OK) !== '1') {
+        show(card(1, '번역 모델 (기기 안 · 인터넷 없이)', '처음 한 번 번역 모델(약 24MB)을 내려받아야 합니다. Wi-Fi에서 권장합니다.<br><button type="button" class="btn sm" data-mtget>내려받고 번역하기</button>', false));
+        return;
       }
-      def.value = (def.value.trim() ? def.value.trim() + '\n' : '') + out;
-      ml().defects = def.value; ml().defectsKo = t;
-      def.dispatchEvent(new Event('input', { bubbles: true }));
-      note.textContent = how; note.classList.toggle('warn-text', !r.complete);
-      refreshMlog(); stashSoon();
+      show(card(1, '번역 모델 (기기 안 · 인터넷 없이)', (await mtCached()) ? '번역 중…' : '번역 모델 내려받는 중… (약 24MB, 처음 한 번만)', false));
+      const seq = (mtSeq = (mtSeq || 0) + 1);
+      try {
+        const tr = await mtTranslator();
+        const res = await tr.translate({ from: 'ko', to: 'en', text: t, html: false, qualityScores: false });
+        const out = String(res.target.text || '').toUpperCase().replace(/\.\s*$/, '').trim();
+        if (seq === mtSeq) show(card(1, '번역 모델 (기기 안 · 인터넷 없이)', esc(out || '—'), !!out));
+      } catch (err) {
+        if (seq === mtSeq) show(card(1, '번역 모델', `이 기기에서 번역 모델을 쓰지 못했습니다 (${esc(err.message || err)}). "Google 번역에서 열기"를 쓰세요.`, false));
+      }
     });
   }
 
-  /** 브라우저 내장 번역(Chrome Translator API, 기기 안에서 번역). 없거나 실패하면 null */
-  async function deviceTranslate(text) {
-    // 모델 내려받기 등으로 오래 걸리면 기다리지 않고 용어집 결과를 씀
-    return Promise.race([deviceTranslate0(text), new Promise(res => setTimeout(() => res(null), 8000))]);
+  /* ===================== 기기 안 번역 모델 (Mozilla Firefox Translations ko→en, bergamot WASM) ===================== */
+  const MT_OK = 'logbook-mt-ok', MT_CACHE = 'mt-ko-en-v1';
+  const MT_FILES = { model: 'vendor/mt/ko-en/model.koen.intgemm.alphas.bin.gz', lex: 'vendor/mt/ko-en/lex.50.50.koen.s2t.bin.gz', vocab: 'vendor/mt/ko-en/vocab.koen.spm.gz' };
+  const absUrl = p => new URL(p, location.href).href;
+  let MT = null, mtSeq = 0;
+  /** 모델을 이미 이 기기에 내려받았는지 (서비스 워커가 따로 보관) */
+  async function mtCached() {
+    try { return !!(window.caches && await (await caches.open(MT_CACHE)).match(absUrl(MT_FILES.model))); } catch (e) { return false; }
   }
-  async function deviceTranslate0(text) {
-    try {
-      if (!('Translator' in self)) return null;
-      const opt = { sourceLanguage: 'ko', targetLanguage: 'en' };
-      if ((await self.Translator.availability(opt)) === 'unavailable') return null;
-      const tr = await self.Translator.create(opt);
-      const out = await tr.translate(text);
-      if (tr.destroy) tr.destroy();
-      return out && !/[\uAC00-\uD7A3]/.test(out) ? out : null;
-    } catch (e) { return null; }
+  /** 번역기 (처음 부를 때만 엔진·모델을 불러옴). 모델 파일은 gzip — 브라우저에서 풂 */
+  function mtTranslator() {
+    if (MT) return MT;
+    MT = (async () => {
+      const mod = await import(absUrl('vendor/bergamot/translator.js'));
+      class Backing extends mod.TranslatorBacking {
+        async loadModelRegistry() {
+          return [{ from: 'ko', to: 'en', files: { model: { name: absUrl(MT_FILES.model) }, lex: { name: absUrl(MT_FILES.lex) }, vocab: { name: absUrl(MT_FILES.vocab) } } }];
+        }
+        async fetch(url) {
+          const r = await fetch(url);
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          let buf = new Uint8Array(await r.arrayBuffer());
+          if (buf[0] === 0x1f && buf[1] === 0x8b) { // 서버가 풀어서 보냈으면 그대로
+            if (!window.DecompressionStream) throw new Error('이 브라우저는 압축 풀기를 지원하지 않음');
+            buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+          }
+          return buf.buffer;
+        }
+      }
+      const opts = { downloadTimeout: 0 };
+      return new mod.BatchTranslator(opts, new Backing(opts));
+    })();
+    MT.catch(() => { MT = null; });
+    return MT;
   }
 
   /** 작성 요령 (FCRM 6.3 요약 — 원문이 우선) */

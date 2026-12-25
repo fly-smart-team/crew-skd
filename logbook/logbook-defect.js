@@ -57,7 +57,7 @@
     ['날개', 'WING'], ['동체', 'FUSELAGE'], ['꼬리', 'TAIL'], ['패널', 'PANEL'], ['덮개', 'COVER'], ['나사', 'SCREW'], ['볼트', 'BOLT'], ['안테나', 'ANTENNA'], ['피토관', 'PITOT'],
     ['조류 충돌', 'BIRD STRIKE'], ['버드 스트라이크', 'BIRD STRIKE'], ['낙뢰', 'LIGHTNING STRIKE'], ['경착륙', 'HARD LANDING'], ['난기류', 'TURBULENCE'],
     ['조치 후', 'AFTER ACTION'], ['확인 요망', 'PLEASE CHECK'], ['점검 요망', 'PLEASE CHECK'], ['점검 바람', 'PLEASE CHECK'], ['확인', 'CHECK'], ['교환', 'REPLACE'], ['요청', 'REQUEST'],
-    ['및', 'AND'], ['또는', 'OR'], ['때', 'WHEN'], ['시', 'WHEN'], ['중', 'DURING'], ['후', 'AFTER'], ['전', 'BEFORE'], ['에서', 'AT'], ['으로', 'TO'], ['부터', 'FROM']
+    ['및', 'AND'], ['또는', 'OR'], ['때', 'WHEN'], ['시', 'WHEN'], ['중', 'DURING'], ['후', 'AFTER'], ['전', 'BEFORE'], ['에서', ''], ['으로', 'TO'], ['부터', 'FROM']
   ].sort((a, b) => b[0].length - a[0].length);
 
   // 영어로 바꾼 말 뒤에 남는 조사·어미 (한글만 떨어져 남은 것)
@@ -77,7 +77,7 @@
       // 한글 낱말 일부와 붙어 있어도 바꿈 (예 "엔진진동") — 앞뒤에 칸을 넣어 영어 낱말끼리 붙지 않게
       if (!t.includes(k)) continue;
       // 한 글자 말(등·문·중·후…)은 따로 떨어진 낱말일 때만 — "양쪽"의 "양", "화물"의 "물"을 바꾸지 않게
-      if (k.length === 1) t = t.replace(new RegExp(`(^|[\\s,.(])${k}(?=[\\s,.)]|$)`, 'g'), `$1 ${e} `);
+      if (k.length === 1) t = t.replace(new RegExp(`(^|[\\s,.(])${k}(?:이|가|을|를|은|는|의|에|도)?(?=[\\s,.)]|$)`, 'g'), `$1 ${e} `);
       else t = t.split(k).join(` ${e} `);
     }
     t = t.replace(PARTICLES, '$1');

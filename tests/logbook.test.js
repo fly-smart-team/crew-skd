@@ -826,3 +826,8 @@ test('결함 문구 한글 → 영문 (정비 용어집)', () => {
   assert.equal(r.complete, false);
   assert.deepEqual(r.rest, ['쿵쾅거림']);
 });
+
+test('결함 문구: 한 글자 말 뒤 조사 · "에서"는 뺌', () => {
+  assert.equal(DF.translate('객실 뒤쪽 화장실 물이 안 나옴').text, 'CABIN AFT LAV WATER NO FLOW');
+  assert.equal(DF.translate('좌측 주바퀴에서 소음').text, 'LH MAIN WHEEL NOISE');
+});

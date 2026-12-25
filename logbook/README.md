@@ -284,3 +284,10 @@ npm test        # 저장소 루트에서
 2. 용어집에 없는 말이 남으면 브라우저 내장 번역(Chrome Translator API, 기기 안에서 번역)이 있을 때 씀 (8초 넘으면 건너뜀).
 3. 그래도 남으면 남은 말을 알려 줌 — 직접 고치거나 "Google 번역에서 열기"(누를 때만 Google로 보냄).
 쓴 한글은 `mlog.defectsKo`로 같이 저장.
+
+## 기기 안 번역 모델 (v1.23)
+
+결함 "영어로 바꾸기"가 두 결과를 나란히 보여 주고 고른 것만 결함 칸에 넣음: **정비 용어집**(약어 정확) · **번역 모델**(서술 표현).
+- 번역 모델: Mozilla Firefox Translations 한→영 소형 모델(`vendor/mt/ko-en/`, gzip 약 24MB)과 bergamot-translator WASM 엔진(`vendor/bergamot/`, 약 5MB), 둘 다 MPL-2.0.
+- 처음 쓸 때 허락을 받고 한 번 내려받아 서비스 워커의 별도 캐시(`mt-ko-en-v1`)에 보관 → 앱을 업데이트해도 다시 받지 않고, 비행기 모드에서도 번역. 문장은 기기 밖으로 나가지 않음.
+- 모델은 항공 용어를 틀리거나 낱말을 빼먹을 수 있어 자동으로 넣지 않음. 기기 번역(Chrome Translator API) 대체 경로는 뺌.
